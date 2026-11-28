@@ -15,6 +15,7 @@ from inventory.sheets import (
 from inventory.state import (
     get_user_cart, set_user_cart, clear_user_cart, append_to_user_cart,
     pending_requests, update_pending_embeds, CART_TIMEOUT_HOURS,
+    add_pending, remove_pending, resolve_user,
 )
 
 #: How long a menu keeps working without being touched. It used to be 15
@@ -784,16 +785,19 @@ class SubmitDetailsModal(Modal):
 
         approval_view.message_id = approval_msg.id
 
-        pending_requests[request_id] = {
+        add_pending(request_id, {
             "view": approval_view,
             "message": approval_msg,
             "cart": self.cart,
             "requester": interaction.user,
+            "requester_id": interaction.user.id,
             "requester_name": requester_name,
             "requester_avatar": requester_avatar,
             "note": note,
             "created_at": datetime.utcnow(),
-        }
+            "channel_id": approval_channel.id,
+            "message_id": approval_msg.id,
+        })
 
         if video_link:
             await approval_channel.send(
@@ -821,9 +825,11 @@ from config import config
 # ════════════════════════════════════════════════════════════════════════════
 
 class ApprovalView(View):
-    def __init__(self, requester, cart, request_id):
+    def __init__(self, requester, cart, request_id, requester_id=None):
         super().__init__(timeout=None)
+        #: None after a restart; get_requester() looks them up by id.
         self.requester = requester
+        self.requester_id = requester_id or (requester.id if requester else None)
         self.cart = cart
         self.request_id = request_id
         self.message_id = None
@@ -847,6 +853,14 @@ class ApprovalView(View):
         )
         reject_btn.callback = self.reject
         self.add_item(reject_btn)
+
+    async def get_requester(self, client):
+        """The member to DM about the outcome, or None if they cannot be found."""
+        try:
+            self.requester = await resolve_user(client, self.requester, self.requester_id)
+        except discord.HTTPException:
+            return None
+        return self.requester
 
     async def approve(self, interaction: discord.Interaction):
         if self.handled:
@@ -911,7 +925,7 @@ class ApprovalView(View):
 
             await interaction.edit_original_response(embed=embed, view=None)
 
-            pending_requests.pop(self.request_id, None)
+            remove_pending(self.request_id)
 
             await refresh_cache_async()
 
@@ -920,10 +934,12 @@ class ApprovalView(View):
             _in_background(update_pending_embeds())
 
             try:
-                await self.requester.send(
-                    f"✅ Your entry request has been **approved**!"
-                )
-            except discord.Forbidden:
+                requester = await self.get_requester(interaction.client)
+                if requester:
+                    await requester.send(
+                        f"✅ Your entry request has been **approved**!"
+                    )
+            except discord.HTTPException:
                 pass
 
         except Exception as e:
@@ -951,7 +967,6 @@ class RejectReasonModal(Modal):
     def __init__(self, approval_view, message, rejector):
         super().__init__(title="Rejection Reason")
         self.approval_view = approval_view
-        self.requester = approval_view.requester
         self.original_message = message
         self.rejector = rejector
         self.request_id = approval_view.request_id
@@ -991,12 +1006,14 @@ class RejectReasonModal(Modal):
 
         await interaction.response.edit_message(embed=embed, view=None)
 
-        pending_requests.pop(self.request_id, None)
+        remove_pending(self.request_id)
 
         try:
-            await self.requester.send(
-                f"❌ Your log request has been **rejected**.\n"
-                f"**Reason:** {reason}"
-            )
-        except discord.Forbidden:
+            requester = await self.approval_view.get_requester(interaction.client)
+            if requester:
+                await requester.send(
+                    f"❌ Your log request has been **rejected**.\n"
+                    f"**Reason:** {reason}"
+                )
+        except discord.HTTPException:
             pass

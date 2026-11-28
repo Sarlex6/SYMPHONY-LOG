@@ -4,7 +4,7 @@ from discord import app_commands
 from config import config
 from inventory.sheets import refresh_cache_async, item_cache, SHEET_NAMES
 from inventory.views import PageSelectView
-from inventory.state import cleanup_loop, clear_user_cart, pending_requests
+from inventory.state import cleanup_loop, clear_user_cart, pending_requests, restore_pending
 
 # ── Discord Bot setup ───────────────────────────────────────────────────────
 intents = discord.Intents.default()
@@ -77,6 +77,16 @@ async def reset_command(interaction: discord.Interaction):
 
 _initialized = False
 
+
+async def _setup_hook():
+    # Runs on every start, before the gateway connects — so the buttons of
+    # requests submitted before a restart work from the first click, and are
+    # registered again after main.py restarts the client in-process.
+    restore_pending(bot)
+
+bot.setup_hook = _setup_hook
+
+
 @bot.event
 async def on_ready():
     global _initialized
@@ -116,12 +126,13 @@ async def on_command_error(interaction: discord.Interaction, error):
 
 @bot.event
 async def on_interaction(interaction: discord.Interaction):
-    """Answer approve/reject clicks on requests this process no longer knows.
+    """Answer approve/reject clicks on requests this process does not know.
 
-    Pending requests live in memory, so after a restart the buttons on older
-    approval messages have nothing behind them and Discord shows "This
-    interaction failed". Say what happened instead. Requests that ARE known
-    are left alone here; their ApprovalView handles the click.
+    Pending requests are saved and restored across restarts (state.py), so
+    this only catches what was never saved: requests from before persistence
+    existed, or ones lost with an unreadable file. Discord would otherwise
+    show "This interaction failed". Requests that ARE known are left alone
+    here; their ApprovalView handles the click.
     """
     if interaction.type is not discord.InteractionType.component:
         return
@@ -130,9 +141,10 @@ async def on_interaction(interaction: discord.Interaction):
         if custom_id.startswith(prefix) and custom_id[len(prefix):] not in pending_requests:
             try:
                 await interaction.response.send_message(
-                    "⚠️ This request was submitted before the bot last restarted, so "
-                    "it can no longer be approved or rejected here. Ask the requester "
-                    "to submit it again with `/log`.",
+                    "⚠️ This request is no longer on record (it predates saved "
+                    "requests, or its record was lost), so it can no longer be "
+                    "approved or rejected here. Ask the requester to submit it "
+                    "again with `/log`.",
                     ephemeral=True,
                 )
             except discord.HTTPException:

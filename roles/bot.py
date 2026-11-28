@@ -34,6 +34,15 @@ poller = SheetPoller(service)
 _initialized = False
 
 
+async def _setup_hook():
+    # Every start, not just the first: main.py restarts a dropped client
+    # in-process with clear(), which also drops registered buttons. Keeps the
+    # event "Attending" buttons working, including ones posted before a restart.
+    bot.add_dynamic_items(AttendButton)
+
+bot.setup_hook = _setup_hook
+
+
 async def attach_to(client):
     """Wire an already-running Discord client into the role manager.
 
@@ -55,8 +64,6 @@ async def on_ready():
 
     if not _initialized:
         register_commands(tree)
-        # Event "Attending" buttons, including ones posted before this start.
-        bot.add_dynamic_items(AttendButton)
         try:
             synced = await tree.sync()
             # Names what Discord actually accepted, subcommands included, so a
