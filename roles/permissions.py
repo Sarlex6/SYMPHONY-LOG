@@ -116,7 +116,7 @@ def check(permission, actor_record, target_record=None, cfg=None, actor_discord_
                     return PermissionDecision.allow(permission, Relation.SELF)
         return PermissionDecision.deny(
             permission,
-            "You have no PERSONNEL record. Use /register in the main server first.",
+            "You have no PERSONNEL record. Use /aria register in the main server first.",
             Relation.UNRANKED,
         )
 
@@ -130,8 +130,8 @@ def check(permission, actor_record, target_record=None, cfg=None, actor_discord_
         note = f" ({rule.note})" if rule.note else ""
         return PermissionDecision.deny(
             permission,
-            f"`{permission}` has no authorization rule configured yet{note}. "
-            f"Denied until the rank hierarchy for it is defined.",
+            f"Nobody is authorized to {Permission.label(permission)} yet: "
+            f"`{permission}` has no rule in roles_config.json{note}.",
             unconfigured=True,
         )
 
@@ -147,7 +147,7 @@ def check(permission, actor_record, target_record=None, cfg=None, actor_discord_
             return PermissionDecision.allow(permission, relation)
 
     return PermissionDecision.deny(
-        permission, _explain_denial(permission, relation, rule), relation,
+        permission, _explain_denial(permission, relation, rule, target_record), relation,
     )
 
 
@@ -216,19 +216,27 @@ def _category_of(record, cfg):
     return record.category
 
 
-def _explain_denial(permission, relation, rule):
-    """Say what was attempted and what the permission actually allows."""
+def _explain_denial(permission, relation, rule, target_record=None):
+    """Say what was attempted and what the permission actually allows.
+
+    Phrased around what the member tried to do ("give or revoke grantable
+    roles"), not the internal permission name, so two commands that share a
+    rule still refuse in their own words.
+    """
     attempted = {
-        Relation.SELF: "yourself",
-        Relation.LOWER: "a lower-ranked user",
-        Relation.EQUAL: "a user of equal rank",
-        Relation.HIGHER: "a higher-ranked user",
-        Relation.UNRANKED: "a user whose rank cannot be resolved",
-    }.get(relation, "that user")
+        Relation.SELF: "for yourself",
+        Relation.LOWER: "for a lower-ranked user",
+        Relation.EQUAL: "for a user of equal rank",
+        Relation.HIGHER: "for a higher-ranked user",
+        Relation.UNRANKED: (
+            "for a user whose rank cannot be resolved" if target_record is not None
+            else "for a user with no PERSONNEL record"
+        ),
+    }.get(relation, "for that user")
 
     return (
-        f"You are not authorized to use `{permission}` on {attempted}. "
-        f"This action allows: {rule.describe()}."
+        f"You are not authorized to {Permission.label(permission)} {attempted}. "
+        f"Allowed: {rule.describe()}."
     )
 
 

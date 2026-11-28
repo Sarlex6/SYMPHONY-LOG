@@ -212,6 +212,10 @@ class DiscordConfig:
     main_guild_id: "int | None" = None
     #: Channel for synchronization failure reports. Optional.
     log_channel_id: "int | None" = None
+    #: Channel that receives the who-did-what record of every important action
+    #: (rank, branch and grant changes, administrative commands, events, edits
+    #: made on the sheet by hand). None turns the audit log off. See audit.py.
+    audit_channel_id: "int | None" = None
     #: Roles the system is allowed to add/remove. Populated automatically from
     #: rank + branch configuration; anything outside it is never touched, so
     #: unmanaged roles on a member survive synchronization untouched.
@@ -395,6 +399,11 @@ class Permission(str):
     SET_PRIMARY_ROLE = "SET_PRIMARY_ROLE"
     #: Switch branch-line Roblox roles on or off for everyone.
     TOGGLE_BRANCH_ROLES = "TOGGLE_BRANCH_ROLES"
+    #: Give or revoke grantable roles. Falls back to the SET_RANK rule while it
+    #: has no rule of its own — see PermissionConfig.rule_for.
+    GRANT_ROLE = "GRANT_ROLE"
+    #: Announce an event, and cancel one.
+    CREATE_EVENT = "CREATE_EVENT"
     FORCE_SYNC = "FORCE_SYNC"
     RESTRUCTURE_SHEET = "RESTRUCTURE_SHEET"
     ADMIN_INSPECT = "ADMIN_INSPECT"
@@ -402,8 +411,38 @@ class Permission(str):
     ALL = (
         REGISTER_SELF, VIEW_RECORD, SET_TIMEZONE, SET_RANK, SET_BRANCH,
         SET_STATUS, SET_LOA, SET_PRIMARY_ROLE, TOGGLE_BRANCH_ROLES,
-        FORCE_SYNC, RESTRUCTURE_SHEET, ADMIN_INSPECT,
+        GRANT_ROLE, CREATE_EVENT, FORCE_SYNC, RESTRUCTURE_SHEET, ADMIN_INSPECT,
     )
+
+    #: What each permission lets someone do, for messages. "You are not
+    #: authorized to <label> ..." has to read as plain English.
+    LABELS = {
+        REGISTER_SELF: "register",
+        VIEW_RECORD: "view PERSONNEL records",
+        SET_TIMEZONE: "set timezones",
+        SET_RANK: "change ranks",
+        SET_BRANCH: "change branches",
+        SET_STATUS: "set activity statuses",
+        SET_LOA: "record leaves of absence",
+        SET_PRIMARY_ROLE: "choose Roblox primary roles",
+        TOGGLE_BRANCH_ROLES: "switch branch-line Roblox roles on or off",
+        GRANT_ROLE: "give or revoke grantable roles",
+        CREATE_EVENT: "create or cancel events",
+        FORCE_SYNC: "force a re-synchronization",
+        RESTRUCTURE_SHEET: "restructure the PERSONNEL sheet",
+        ADMIN_INSPECT: "use the administrative reports",
+    }
+
+    #: A permission without a rule of its own uses its parent's. Keeps an
+    #: existing configuration working when a permission is split out of a
+    #: broader one, without guessing at a new rule.
+    INHERITS = {
+        GRANT_ROLE: SET_RANK,
+    }
+
+    @classmethod
+    def label(cls, permission):
+        return cls.LABELS.get(permission, f"use `{permission}`")
 
 
 @dataclass
@@ -419,7 +458,14 @@ class PermissionConfig:
     default_decision: str = "DENY"
 
     def rule_for(self, permission):
-        return self.rules.get(permission, PermissionRule())
+        rule = self.rules.get(permission)
+        if rule is None or not rule.is_configured():
+            parent = Permission.INHERITS.get(permission)
+            if parent:
+                inherited = self.rules.get(parent)
+                if inherited is not None and inherited.is_configured():
+                    return inherited
+        return rule or PermissionRule()
 
 
 # ── Synchronization / polling ────────────────────────────────────────────────
@@ -469,6 +515,25 @@ class SyncConfig:
     username_refresh_minutes: int = 1440
 
 
+# ── Events ───────────────────────────────────────────────────────────────────
+
+@dataclass
+class EventsConfig:
+    """/aria event — announcements with an optional reminder. See events.py."""
+
+    #: Channel the announcement and the reminder are posted in.
+    channel_id: "int | None" = None
+    #: Roles pinged when the creator does not pick any.
+    default_ping_role_ids: list = field(default_factory=list)
+    #: How long before the start the reminder goes out.
+    reminder_minutes: int = 15
+    #: Furthest ahead an event may be scheduled.
+    max_days_ahead: int = 365
+    #: How long a finished or cancelled event is kept (for /aria event list and
+    #: cancelling late) before it is forgotten.
+    keep_days: int = 7
+
+
 # ── Root configuration object ────────────────────────────────────────────────
 
 @dataclass
@@ -499,6 +564,7 @@ class RolesConfig:
     registration: RegistrationConfig = field(default_factory=RegistrationConfig)
     permissions: PermissionConfig = field(default_factory=PermissionConfig)
     sync: SyncConfig = field(default_factory=SyncConfig)
+    events: EventsConfig = field(default_factory=EventsConfig)
     loaded_from: str = ""
 
     # ── Lookups ──
@@ -1196,6 +1262,7 @@ def load(path=None):
     _apply_dataclass(cfg.discord, raw.get("discord"))
     cfg.discord.main_guild_id = _as_int(cfg.discord.main_guild_id)
     cfg.discord.log_channel_id = _as_int(cfg.discord.log_channel_id)
+    cfg.discord.audit_channel_id = _as_int(cfg.discord.audit_channel_id)
     cfg.discord.extra_managed_role_ids = [
         i for i in (_as_int(x) for x in cfg.discord.extra_managed_role_ids) if i
     ]
@@ -1217,6 +1284,15 @@ def load(path=None):
     cfg.sync.on_removal_roblox = str(cfg.sync.on_removal_roblox).strip().upper()
     cfg.sync.removal_roblox_role_id = _as_int(cfg.sync.removal_roblox_role_id)
     cfg.permissions = _build_permissions(raw.get("permissions"))
+
+    _apply_dataclass(cfg.events, raw.get("events"))
+    cfg.events.channel_id = _as_int(cfg.events.channel_id)
+    cfg.events.default_ping_role_ids = _int_list(cfg.events.default_ping_role_ids)
+    for name, floor in (("reminder_minutes", 1), ("max_days_ahead", 1), ("keep_days", 0)):
+        try:
+            setattr(cfg.events, name, max(floor, int(getattr(cfg.events, name))))
+        except (TypeError, ValueError):
+            setattr(cfg.events, name, getattr(EventsConfig(), name))
 
     cfg.roblox.branch_roles_enabled = bool(cfg.roblox.branch_roles_enabled)
 

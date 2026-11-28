@@ -17,6 +17,7 @@ This module knows about cells and ranges. It does not know what a UserRecord is.
 import asyncio
 
 import gspread
+from logutil import debug
 import requests
 
 from roles import columns
@@ -99,8 +100,9 @@ async def get_footer_row():
         return footer
 
     if footer != columns.EXPECTED_FOOTER_ROW:
-        # Expected after the first resize. Informational, never fatal.
-        print(
+        # Expected after the first resize. Informational, never fatal — and
+        # read on every poll, so not worth a console line each time.
+        debug(
             f"[Roles] Footer row is {footer} "
             f"(initial layout had {columns.EXPECTED_FOOTER_ROW})."
         )
@@ -267,7 +269,7 @@ async def insert_managed_rows(count, footer_row):
         raise TransientSyncError(f"Failed to insert {count} row(s): {exc}") from exc
 
     await get_worksheet(force_refresh=True)
-    print(f"[Roles] Inserted {count} managed row(s) above footer row {footer_row}.")
+    debug(f"[Roles] Inserted {count} managed row(s) above footer row {footer_row}.")
     return footer_row + count
 
 
@@ -314,7 +316,7 @@ async def delete_managed_rows(count, footer_row):
         raise TransientSyncError(f"Failed to delete {count} row(s): {exc}") from exc
 
     await get_worksheet(force_refresh=True)
-    print(f"[Roles] Deleted {count} surplus managed row(s).")
+    debug(f"[Roles] Deleted {count} surplus managed row(s).")
     return footer_row - count
 
 
@@ -379,7 +381,7 @@ async def ensure_technical_columns():
         ]
         await asyncio.to_thread(worksheet.update_cells, header_cells)
 
-    print("[Roles] Technical columns configured (hidden, minimal width).")
+    debug("[Roles] Technical columns configured (hidden, minimal width).")
 
 
 def _column_range(sheet_id, col, first_row, last_row):
@@ -460,7 +462,7 @@ async def normalize_managed_merges(sections, footer_row):
         return
 
     if merged:
-        print(f"[Roles] Category column merged into {merged} block(s).")
+        debug(f"[Roles] Category column merged into {merged} block(s).")
 
 
 #: Column J background colours, exactly as specified.
@@ -541,7 +543,7 @@ async def ensure_status_formatting(footer_row):
     except _SHEETS_ERRORS as exc:
         raise TransientSyncError(f"Failed to install status formatting: {exc}") from exc
 
-    print(f"[Roles] Status colours applied to column J "
+    debug(f"[Roles] Status colours applied to column J "
           f"(replaced {len(stale)} previous rule(s)).")
 
 
@@ -656,7 +658,7 @@ async def set_dropdown_values(col, values, footer_row):
     desired = set(values)
     if (existing_first is not None and set(existing_first) == desired
             and existing_last is not None and set(existing_last) == desired):
-        print(f"[Roles] Column {letter} dropdown already offers the right "
+        debug(f"[Roles] Column {letter} dropdown already offers the right "
               f"{len(values)} value(s); order and styling left untouched.")
         return
 

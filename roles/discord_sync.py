@@ -25,6 +25,10 @@ from roles.errors import PermanentSyncError, TargetNotPresentError, TransientSyn
 from roles.models import SyncTarget
 
 
+#: (guild, role ids) already reported as missing, so each is printed once.
+_REPORTED_MISSING = set()
+
+
 class SyncOutcome:
     """What happened when we tried to synchronize one target."""
 
@@ -305,7 +309,11 @@ class DiscordSynchronizer:
         if missing_add or missing_remove:
             missing = missing_add + missing_remove
             message = f"Role IDs not found in {guild.name}: {missing}"
-            print(f"[Roles:Discord] {message}")
+            # A config problem repeats for every member synced; say it once.
+            key = (guild.id, tuple(sorted(missing)))
+            if key not in _REPORTED_MISSING:
+                _REPORTED_MISSING.add(key)
+                print(f"[Roles:Discord] {message}")
 
         return SyncOutcome(
             target, True, message,

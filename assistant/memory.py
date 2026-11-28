@@ -1,9 +1,9 @@
-import json
-import os
 import asyncio
 import aiohttp
 from datetime import datetime, timedelta
 from collections import defaultdict
+import storage
+from logutil import debug
 from config import config
 
 # ── Settings ─────────────────────────────────────────────────────────────────
@@ -23,10 +23,11 @@ PROFILE_MODEL = "gemini-2.5-flash-lite"  # Use cheap model for profiling
 PROFILE_API_URL = f"https://generativelanguage.googleapis.com/v1beta/models/{PROFILE_MODEL}:generateContent"
 
 # ── Disk storage paths ───────────────────────────────────────────────────────
-DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data")
-HISTORY_FILE = os.path.join(DATA_DIR, "conversation_history.json")
-MEMORIES_FILE = os.path.join(DATA_DIR, "user_memories.json")
-PROFILES_FILE = os.path.join(DATA_DIR, "user_profiles.json")
+# In the shared data directory (see storage.py), so Angela's memory survives
+# redeploys when that directory is a persistent volume.
+HISTORY_FILE = "conversation_history.json"
+MEMORIES_FILE = "user_memories.json"
+PROFILES_FILE = "user_profiles.json"
 
 # ── In-memory storage ────────────────────────────────────────────────────────
 conversation_history = defaultdict(list)
@@ -39,44 +40,35 @@ _message_counts = defaultdict(int)  # messages since last profile per user
 
 # ── Disk persistence ─────────────────────────────────────────────────────────
 
-def _ensure_data_dir():
-    os.makedirs(DATA_DIR, exist_ok=True)
-
-
 def load_from_disk():
     global conversation_history, user_memories, user_profiles, _message_counts
 
-    _ensure_data_dir()
-
-    if os.path.exists(HISTORY_FILE):
+    raw = storage.read_json(HISTORY_FILE)
+    if raw is not None:
         try:
-            with open(HISTORY_FILE, "r") as f:
-                raw = json.load(f)
             conversation_history = defaultdict(list)
             for uid_str, messages in raw.items():
                 conversation_history[int(uid_str)] = messages
             print(f"[Memory] Loaded conversation history for {len(conversation_history)} users")
-        except (json.JSONDecodeError, IOError) as e:
+        except (AttributeError, TypeError, ValueError) as e:
             print(f"[Memory] Failed to load history, starting fresh: {e}")
             conversation_history = defaultdict(list)
 
-    if os.path.exists(MEMORIES_FILE):
+    raw = storage.read_json(MEMORIES_FILE)
+    if raw is not None:
         try:
-            with open(MEMORIES_FILE, "r") as f:
-                raw = json.load(f)
             user_memories = {int(uid_str): mem for uid_str, mem in raw.items()}
             print(f"[Memory] Loaded memory summaries for {len(user_memories)} users")
-        except (json.JSONDecodeError, IOError) as e:
+        except (AttributeError, TypeError, ValueError) as e:
             print(f"[Memory] Failed to load memories, starting fresh: {e}")
             user_memories = {}
 
-    if os.path.exists(PROFILES_FILE):
+    raw = storage.read_json(PROFILES_FILE)
+    if raw is not None:
         try:
-            with open(PROFILES_FILE, "r") as f:
-                raw = json.load(f)
             user_profiles = {int(uid_str): prof for uid_str, prof in raw.items()}
             print(f"[Memory] Loaded profiles for {len(user_profiles)} users")
-        except (json.JSONDecodeError, IOError) as e:
+        except (AttributeError, TypeError, ValueError) as e:
             print(f"[Memory] Failed to load profiles, starting fresh: {e}")
             user_profiles = {}
 
@@ -87,23 +79,18 @@ def save_to_disk():
     if not _dirty:
         return
 
-    _ensure_data_dir()
-
     try:
         history_data = {str(uid): messages for uid, messages in conversation_history.items()}
-        with open(HISTORY_FILE, "w") as f:
-            json.dump(history_data, f, default=str)
+        storage.write_json(HISTORY_FILE, history_data)
 
         memories_data = {str(uid): mem for uid, mem in user_memories.items()}
-        with open(MEMORIES_FILE, "w") as f:
-            json.dump(memories_data, f, default=str)
+        storage.write_json(MEMORIES_FILE, memories_data)
 
         profiles_data = {str(uid): prof for uid, prof in user_profiles.items()}
-        with open(PROFILES_FILE, "w") as f:
-            json.dump(profiles_data, f, default=str)
+        storage.write_json(PROFILES_FILE, profiles_data)
 
         _dirty = False
-    except IOError as e:
+    except OSError as e:
         print(f"[Memory] Failed to save to disk: {e}")
 
 
@@ -209,7 +196,7 @@ def update_profile(user_id, profile_text):
         "last_updated": datetime.utcnow().isoformat(),
     }
     _mark_dirty()
-    print(f"[Memory] Updated profile for user {user_id}")
+    debug(f"[Memory] Updated profile for user {user_id}")
 
 
 def _parse_timestamp(ts):
@@ -352,6 +339,6 @@ def cleanup_memories():
 
     if expired_mem or expired_prof or empty:
         _mark_dirty()
-        print(f"[Memory] Cleaned {len(expired_mem)} memories, {len(expired_prof)} profiles, {len(empty)} empty histories")
+        debug(f"[Memory] Cleaned {len(expired_mem)} memories, {len(expired_prof)} profiles, {len(empty)} empty histories")
 
     save_to_disk()

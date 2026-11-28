@@ -9,10 +9,13 @@ Registration is factored out as `register_commands(tree)` so the command set can
 live on its own bot or be attached to an existing CommandTree.
 """
 
+from datetime import datetime, timezone
+
 import discord
 from discord import app_commands
 
 from roles import config as roles_config
+from roles import events as roles_events
 from roles import state as roles_state
 from roles import timezones
 from roles.models import ActionContext, ActionOrigin, ActionResult, ActionStatus
@@ -39,7 +42,9 @@ _TITLES = {
 
 def result_embed(result):
     embed = discord.Embed(
-        title=_TITLES.get(result.status, "Result"),
+        # A successful read can name itself ("📅 Upcoming events") instead of "Done".
+        title=(result.detail.get("title") if result.ok else None)
+              or _TITLES.get(result.status, "Result"),
         description=result.message[:4000],
         color=_COLORS.get(result.status, discord.Color.blurple()),
     )
@@ -134,24 +139,63 @@ async def primary_line_autocomplete(interaction, current):
     return [c for c in choices if needle in c.name.casefold()][:25]
 
 
+async def event_date_autocomplete(interaction, current):
+    """The next two weeks, in the creator's own timezone."""
+    tz = getattr(interaction.namespace, "timezone", None)
+    offset, _label = service.event_offset(interaction.user.id, tz)
+    options = roles_events.date_suggestions(offset if offset is not None else 0)
+    needle = (current or "").casefold()
+    matches = [app_commands.Choice(name=label, value=value)
+               for label, value in options if needle in label.casefold() or needle in value]
+    if current and not matches:
+        # Let a typed date through as typed; the service explains if it is unusable.
+        matches = [app_commands.Choice(name=current[:100], value=current[:100])]
+    return matches[:25]
+
+
+async def event_id_autocomplete(interaction, current):
+    needle = (current or "").casefold()
+    choices = []
+    for event in service.events.store.upcoming():
+        when = datetime.fromtimestamp(event["start"], timezone.utc).strftime("%d %b %H:%M UTC")
+        label = f"{event['name']} — {when} ({event['id']})"
+        if needle in label.casefold():
+            choices.append(app_commands.Choice(name=label[:100], value=event["id"]))
+    return choices[:25]
+
+
 # ── Command registration ─────────────────────────────────────────────────────
 
 def register_commands(tree):
-    """Attach every role-management command to a CommandTree."""
+    """Attach every role-management command to a CommandTree.
 
+    Everything lives under one root, so the whole bot reads as
+    /aria <area> <action>:
+
+        /aria register              /aria whois              /aria schedule
+        /aria set   rank | branch | primary | status | timezone | loa
+        /aria grant add | remove
+        /aria event create | cancel | list
+        /aria admin sync | restructure | status | reload | branch-roles
+    """
+
+    aria = app_commands.Group(name="aria", description="ARIA personnel system")
     set_group = app_commands.Group(
-        name="set", description="Modify a PERSONNEL record"
-    )
-    roles_group = app_commands.Group(
-        name="aria", description="Role management administration"
+        name="set", description="Modify a PERSONNEL record", parent=aria,
     )
     grant_group = app_commands.Group(
-        name="grant", description="Give or revoke grantable roles (role modifiers)"
+        name="grant", description="Give or revoke grantable roles (role modifiers)", parent=aria,
+    )
+    event_group = app_commands.Group(
+        name="event", description="Announce events, with an optional reminder", parent=aria,
+    )
+    admin_group = app_commands.Group(
+        name="admin", description="Administration and maintenance", parent=aria,
     )
 
-    # ── /register ──
+    # ── /aria register ──
 
-    @tree.command(
+    @aria.command(
         name="register",
         description="Register yourself in PERSONNEL (verifies your Roblox account)",
     )
@@ -183,7 +227,36 @@ def register_commands(tree):
 
         await _respond(interaction, result)
 
-    # ── /set timezone ──
+    # ── /aria whois ──
+
+    @aria.command(name="whois", description="Show a PERSONNEL record")
+    @app_commands.describe(user="Whose record to show (defaults to yourself)")
+    async def whois_command(
+        interaction: discord.Interaction,
+        user: discord.Member = None,
+    ):
+        await interaction.response.defer(ephemeral=True)
+        result = await service.get_record(
+            context_from(interaction),
+            target_discord_id=user.id if user else None,
+        )
+        await _respond(interaction, result)
+
+    # ── /aria schedule ──
+
+    @aria.command(name="schedule", description="Upcoming events, and how many are attending")
+    async def schedule_command(interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True)
+        # The roles that count are the main server's, where events ping —
+        # whichever server the command was run in.
+        main_id = roles_config.current().discord.main_guild_id
+        guild = interaction.client.get_guild(main_id) if main_id else interaction.guild
+        member = guild.get_member(interaction.user.id) if guild else None
+        role_ids = [r.id for r in member.roles] if member else []
+        result = await service.schedule(context_from(interaction), member_role_ids=role_ids)
+        await _respond(interaction, result)
+
+    # ── /aria set timezone ──
 
     @set_group.command(name="timezone", description="Set your timezone")
     @app_commands.describe(
@@ -204,7 +277,7 @@ def register_commands(tree):
         )
         await _respond(interaction, result)
 
-    # ── /set rank ──
+    # ── /aria set rank ──
 
     @set_group.command(name="rank", description="Set a user's rank")
     @app_commands.describe(user="The user to modify", rank="The rank to assign")
@@ -220,7 +293,7 @@ def register_commands(tree):
         )
         await _respond(interaction, result)
 
-    # ── /set branch ──
+    # ── /aria set branch ──
 
     @set_group.command(
         name="branch",
@@ -255,7 +328,7 @@ def register_commands(tree):
         )
         await _respond(interaction, result)
 
-    # ── /set primary ──
+    # ── /aria set primary ──
 
     @set_group.command(
         name="primary",
@@ -279,7 +352,7 @@ def register_commands(tree):
         )
         await _respond(interaction, result)
 
-    # ── /set status ──
+    # ── /aria set status ──
 
     @set_group.command(name="status", description="Set an activity status")
     @app_commands.describe(
@@ -304,7 +377,7 @@ def register_commands(tree):
         )
         await _respond(interaction, result)
 
-    # ── /set loa ──
+    # ── /aria set loa ──
 
     @set_group.command(name="loa", description="Record a leave of absence")
     @app_commands.describe(
@@ -324,7 +397,7 @@ def register_commands(tree):
         )
         await _respond(interaction, result)
 
-    # ── /grant add ──
+    # ── /aria grant add ──
 
     @grant_group.command(
         name="add",
@@ -343,7 +416,7 @@ def register_commands(tree):
         )
         await _respond(interaction, result)
 
-    # ── /grant remove ──
+    # ── /aria grant remove ──
 
     @grant_group.command(
         name="remove",
@@ -362,24 +435,65 @@ def register_commands(tree):
         )
         await _respond(interaction, result)
 
-    # ── /roles whois ──
+    # ── /aria event create ──
 
-    @roles_group.command(name="whois", description="Show a PERSONNEL record")
-    @app_commands.describe(user="Whose record to show (defaults to yourself)")
-    async def whois_command(
+    @event_group.command(name="create", description="Announce an event and ping its roles")
+    @app_commands.describe(
+        name="The event's name",
+        date="The day: pick one, or type 2026-12-05, 5 Dec, friday, tomorrow…",
+        time="Start time in your timezone: 18:30 or 6:30pm",
+        description="What it is about (optional). Type \\n for a line break.",
+        role="A role to notify (default: the standard personnel role)",
+        role_2="Another role to notify (optional)",
+        role_3="Another role to notify (optional)",
+        reminder="Ping again shortly before the start (default: on)",
+        timezone="Timezone the date and time are in (default: the one on your record)",
+    )
+    @app_commands.autocomplete(date=event_date_autocomplete, timezone=timezone_autocomplete)
+    async def event_create_command(
         interaction: discord.Interaction,
-        user: discord.Member = None,
+        name: app_commands.Range[str, 1, 100],
+        date: str,
+        time: str,
+        description: app_commands.Range[str, 0, 2000] = "",
+        role: discord.Role = None,
+        role_2: discord.Role = None,
+        role_3: discord.Role = None,
+        reminder: bool = True,
+        timezone: str = None,
     ):
         await interaction.response.defer(ephemeral=True)
-        result = await service.get_record(
+        picked = [r for r in (role, role_2, role_3) if r is not None]
+        result = await service.create_event(
             context_from(interaction),
-            target_discord_id=user.id if user else None,
+            name=name, date_text=date, time_text=time, description=description,
+            timezone_input=timezone,
+            roles=[(r.id, r.guild.id, r.is_default()) for r in picked],
+            reminder=reminder,
         )
         await _respond(interaction, result)
 
-    # ── /roles sync ──
+    # ── /aria event cancel ──
 
-    @roles_group.command(name="sync", description="Force re-synchronization to Discord and Roblox")
+    @event_group.command(name="cancel", description="Cancel an upcoming event")
+    @app_commands.describe(event="The event to cancel")
+    @app_commands.autocomplete(event=event_id_autocomplete)
+    async def event_cancel_command(interaction: discord.Interaction, event: str):
+        await interaction.response.defer(ephemeral=True)
+        result = await service.cancel_event(context_from(interaction), event_id=event)
+        await _respond(interaction, result)
+
+    # ── /aria event list ──
+
+    @event_group.command(name="list", description="Upcoming events")
+    async def event_list_command(interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True)
+        result = await service.list_events(context_from(interaction))
+        await _respond(interaction, result)
+
+    # ── /aria admin sync ──
+
+    @admin_group.command(name="sync", description="Force re-synchronization to Discord and Roblox")
     @app_commands.describe(
         user="A specific user, or omit to re-sync everyone",
         clean="With a user: remove ALL their Discord roles, then give back only the ones they should have",
@@ -397,9 +511,9 @@ def register_commands(tree):
         )
         await _respond(interaction, result)
 
-    # ── /roles restructure ──
+    # ── /aria admin restructure ──
 
-    @roles_group.command(
+    @admin_group.command(
         name="restructure",
         description="Re-sort the PERSONNEL sheet and remove unused rows",
     )
@@ -417,9 +531,9 @@ def register_commands(tree):
         )
         await _respond(interaction, result)
 
-    # ── /aria branch-roles ──
+    # ── /aria admin branch-roles ──
 
-    @roles_group.command(
+    @admin_group.command(
         name="branch-roles",
         description="Enable or disable branch-line Roblox roles for everyone",
     )
@@ -441,9 +555,9 @@ def register_commands(tree):
         )
         await _respond(interaction, result)
 
-    # ── /roles status ──
+    # ── /aria admin status ──
 
-    @roles_group.command(
+    @admin_group.command(
         name="status",
         description="Integrity, synchronization and configuration report",
     )
@@ -452,40 +566,16 @@ def register_commands(tree):
         result = await service.inspect(context_from(interaction))
         await _respond(interaction, result)
 
-    # ── /roles reload ──
+    # ── /aria admin reload ──
 
-    @roles_group.command(
+    @admin_group.command(
         name="reload",
         description="Reload roles_config.json without restarting the bot",
     )
     async def reload_command(interaction: discord.Interaction):
         await interaction.response.defer(ephemeral=True)
-
-        # Gated by the same permission as other administrative actions.
-        result = await service.inspect(context_from(interaction))
-        if not result.ok:
-            await _respond(interaction, result)
-            return
-
-        cfg = roles_config.reload()
-        missing = cfg.missing_configuration()
-        summary = (
-            f"Configuration reloaded: **{len(cfg.ranks)}** rank(s), "
-            f"**{len(cfg.branches)}** branch(es), "
-            f"**{len(cfg.grantable_roles)}** grantable role(s), "
-            f"**{sum(len(ids) for ids in cfg.general_roles.values())}** general role(s)."
-        )
-        if missing:
-            summary += "\n\n**Still missing:**\n" + "\n".join(f"• {m}" for m in missing)
-
-        await interaction.followup.send(
-            embed=discord.Embed(
-                title="✅ Configuration reloaded",
-                description=summary[:4000],
-                color=discord.Color.green(),
-            ),
-            ephemeral=True,
-        )
+        result = await service.reload_config(context_from(interaction))
+        await _respond(interaction, result)
 
     @tree.error
     async def on_command_error(interaction: discord.Interaction, error):
@@ -503,9 +593,5 @@ def register_commands(tree):
         except discord.HTTPException:
             pass
 
-    tree.add_command(set_group)
-    tree.add_command(roles_group)
-    tree.add_command(grant_group)
-
-    print("[Roles] Slash commands registered: /register, /set …, /grant …, /aria …")
+    tree.add_command(aria)
     return tree

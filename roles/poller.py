@@ -17,10 +17,11 @@ import asyncio
 import time
 from datetime import datetime
 
+from logutil import debug
 from roles import columns
 from roles import config as roles_config
 from roles import layout
-from roles.models import ChangeSource, format_identification, split_identification
+from roles.models import ActionOrigin, ChangeSource, format_identification, split_identification
 from roles.repository import RecordChange
 
 
@@ -130,11 +131,19 @@ class SheetPoller:
             if change.kind is RecordChange.REMOVED:
                 # A record does not vanish on its own. Its removal means the
                 # person is no longer personnel, so their managed roles go with
-                # it — re-entry requires /register again.
+                # it — re-entry requires /aria register again.
                 print(f"[Roles:Poll] Record removed from sheet: {change.record.label()} "
                       f"— revoking managed roles.")
                 self.sync_queue.enqueue_removal(
                     change.record, reason="row removed from PERSONNEL"
+                )
+                self.service.audit.post(
+                    "🗑️ Removed from the sheet — access revoked", kind="remove",
+                    target=change.record,
+                    fields=[("Rank", self._describe_field("rank_key", change.record.rank_key, cfg))],
+                    lines=["The row was deleted from PERSONNEL. Their managed roles are "
+                           "being removed; re-entry needs /aria register."],
+                    origin=ActionOrigin.SYSTEM,
                 )
                 self._stats["removals"] += 1
                 continue
@@ -142,19 +151,27 @@ class SheetPoller:
             record = change.record
             source = "manual edit" if change.kind is RecordChange.MODIFIED else "new row"
 
-            if change.kind is RecordChange.MODIFIED and record.source is not ChangeSource.MANUAL:
+            manual = change.kind is RecordChange.MODIFIED and not self._looks_system_originated(change)
+            if manual and record.source is not ChangeSource.MANUAL:
                 # The system's own write shows up here too; only mark provenance
                 # when the change did not come from us.
-                if not self._looks_system_originated(change):
-                    try:
-                        record = await self.repository.note_manual_change(record)
-                    except Exception as exc:
-                        print(f"[Roles:Poll] Could not mark manual provenance: {exc}")
+                try:
+                    record = await self.repository.note_manual_change(record)
+                except Exception as exc:
+                    print(f"[Roles:Poll] Could not mark manual provenance: {exc}")
+            if manual:
+                self._audit_manual_edit(change, cfg)
+            elif change.kind is RecordChange.ADDED:
+                self.service.audit.post(
+                    "✏️ Row added on the sheet by hand", kind="system", target=record,
+                    fields=[("Rank", self._describe_field("rank_key", record.rank_key, cfg))],
+                    origin=ActionOrigin.SYSTEM,
+                )
 
             if change.affects_sync():
                 if self.sync_queue.enqueue(record, reason=f"{source}: {', '.join(change.fields) or change.kind}"):
                     queued += 1
-                    print(f"[Roles:Poll] {record.label()} changed ({', '.join(change.fields) or change.kind}) "
+                    debug(f"[Roles:Poll] {record.label()} changed ({', '.join(change.fields) or change.kind}) "
                           f"— synchronization queued.")
 
         self._stats["queued"] += queued
@@ -177,7 +194,7 @@ class SheetPoller:
         queued = len(self.sync_queue.enqueue_many(drifted, reason="sync drift"))
         if queued:
             self._stats["queued"] += queued
-            print(f"[Roles:Poll] Re-queued {queued} record(s) with unsynchronized state.")
+            debug(f"[Roles:Poll] Re-queued {queued} record(s) with unsynchronized state.")
 
     async def _maybe_restructure(self, cfg):
         """Re-lay-out the sheet when records are not where they belong.
@@ -215,7 +232,7 @@ class SheetPoller:
             if not self._restructure_warned:
                 self._restructure_warned = True
                 print("[Roles:Poll] Restructure did not settle the layout; not "
-                      "repeating it. Run /aria restructure after checking the sheet.")
+                      "repeating it. Run /aria admin restructure after checking the sheet.")
             return
         self._restructure_signature = signature
         self._restructure_completed = False
@@ -226,7 +243,7 @@ class SheetPoller:
             reasons.append(f"{len(plan.moves)} record(s) out of place")
         if surplus:
             reasons.append(f"{surplus} EMPTY row(s)")
-        print(f"[Roles:Poll] Restructuring: {', '.join(reasons)}.")
+        debug(f"[Roles:Poll] Restructuring: {', '.join(reasons)}.")
 
         try:
             async with self.service.gateway.write_lock:
@@ -405,7 +422,7 @@ class SheetPoller:
         if waiting:
             # Rows still to convert should not sit for a whole day because one
             # Roblox call failed.
-            print(f"[Roles:Poll] {waiting} row(s) still need a Roblox username to be "
+            debug(f"[Roles:Poll] {waiting} row(s) still need a Roblox username to be "
                   f"converted to the combined format; retrying shortly.")
             self._retry_username_lookup_soon(cfg)
 
@@ -429,8 +446,52 @@ class SheetPoller:
         if changed:
             preview = ", ".join(f"{old or '(blank)'} -> {new}" for old, new in changed[:10])
             more = f" (+{len(changed) - 10} more)" if len(changed) > 10 else ""
-            print(f"[Roles:Poll] Column D updated for {len(changed)} record(s): "
+            debug(f"[Roles:Poll] Column D updated for {len(changed)} record(s): "
                   f"{preview}{more}.")
+
+    #: Fields shown in the audit entry for a hand edit, with their labels.
+    #: Bookkeeping (category follows the rank, the ids are identity) is left out.
+    _AUDITED_FIELDS = {
+        "rank_key": "Rank", "branch_keys": "Branches", "status": "Status",
+        "grants": "Grantable roles", "primary_line": "Primary role",
+        "timezone": "Timezone", "loa_raw": "LOA", "username": "Name",
+        "entry_date": "Date of entry", "discord_id": "Discord ID", "roblox_id": "Roblox ID",
+    }
+
+    @staticmethod
+    def _describe_field(field, value, cfg):
+        if field == "rank_key":
+            rank = cfg.rank(value)
+            return rank.display if rank else (value or "unset")
+        if field == "branch_keys":
+            return cfg.branches_display(value) or "N/A"
+        if field == "status":
+            return value.value if value else "unset"
+        if field == "grants":
+            return ", ".join(
+                (cfg.grantable(k).display if cfg.grantable(k) else k) for k in value
+            ) or "none"
+        if field == "primary_line":
+            return (cfg.branches[value].display + " line") if value in cfg.branches else "mainline"
+        return str(value) if value not in (None, "", 0) else "unset"
+
+    def _audit_manual_edit(self, change, cfg):
+        """Record a change made directly on the sheet. Nobody is named as the
+        actor: the sheet does not say who typed it."""
+        fields = []
+        for field in change.fields:
+            label = self._AUDITED_FIELDS.get(field)
+            if label is None:
+                continue
+            before = self._describe_field(field, getattr(change.previous, field), cfg)
+            after = self._describe_field(field, getattr(change.record, field), cfg)
+            fields.append((label, f"{before} → {after}"))
+        if not fields:
+            return
+        self.service.audit.post(
+            "✏️ Edited on the sheet by hand", kind="system", target=change.record,
+            fields=fields, origin=ActionOrigin.SYSTEM,
+        )
 
     @staticmethod
     def _looks_system_originated(change):

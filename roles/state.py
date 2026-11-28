@@ -2,23 +2,22 @@
 
 Currently one: whether branch-line Roblox roles are enabled. Executives flip it
 with /aria branch-roles, so it cannot live in roles_config.json, which is
-deployed with the code. It is kept in data/roles_state.json, the same JSON-in-
-data/ convention the sync queue uses.
+deployed with the code. It is kept in roles_state.json in the data directory (see
+storage.py).
 
 `roblox.branch_roles_enabled` in roles_config.json is the starting value while
-no state file exists. Once a switch has been made, the file wins. If the host
-wipes data/ on redeploy, the configured value applies again — set it there as
-well to make a decision permanent.
+no state file exists. Once a switch has been made, the file wins. If the data
+directory is not persistent, the configured value applies again after a
+redeploy — set it there as well to make a decision permanent.
 """
 
-import json
-import os
 from datetime import datetime
+
+import storage
 
 from roles import config as roles_config
 
-DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data")
-STATE_FILE = os.path.join(DATA_DIR, "roles_state.json")
+STATE_FILE = "roles_state.json"
 
 _state = None
 
@@ -28,24 +27,15 @@ def _load():
     if _state is not None:
         return _state
 
-    _state = {}
-    if os.path.exists(STATE_FILE):
-        try:
-            with open(STATE_FILE, "r", encoding="utf-8") as handle:
-                loaded = json.load(handle)
-            if isinstance(loaded, dict):
-                _state = loaded
-        except (IOError, json.JSONDecodeError) as exc:
-            print(f"[Roles:State] Could not read {STATE_FILE}: {exc}. Using configured defaults.")
+    loaded = storage.read_json(STATE_FILE, default={})
+    _state = loaded if isinstance(loaded, dict) else {}
     return _state
 
 
 def _save():
     try:
-        os.makedirs(DATA_DIR, exist_ok=True)
-        with open(STATE_FILE, "w", encoding="utf-8") as handle:
-            json.dump(_state, handle, indent=2, default=str)
-    except IOError as exc:
+        storage.write_json(STATE_FILE, _state, indent=2)
+    except OSError as exc:
         # The switch still holds in memory for this process; it is only the
         # restart that would lose it.
         print(f"[Roles:State] Could not persist {STATE_FILE}: {exc}")

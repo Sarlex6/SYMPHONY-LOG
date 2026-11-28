@@ -18,8 +18,12 @@ and retried; the sheet keeps what it was told.
 """
 
 import asyncio
+import time
+from datetime import datetime, timezone
 
+from logutil import debug
 from roles import config as roles_config
+from roles import events as roles_events
 from roles import layout, loa, permissions, roblox_oauth, rover, timezones
 from roles import state as roles_state
 from roles.config import Permission
@@ -36,6 +40,7 @@ from roles.models import (
     format_identification,
     new_record_uid,
 )
+from roles.audit import audit_log
 from roles.repository import PersonnelRepository
 from roles.sync_queue import SyncQueue
 
@@ -50,6 +55,8 @@ class RoleManagerService:
         self.gateway = gateway
         self.repository = repository or PersonnelRepository(gateway)
         self.sync_queue = sync_queue or SyncQueue(self.repository)
+        self.audit = audit_log
+        self.events = roles_events.manager
         self._started = False
 
     # ── Lifecycle ──
@@ -77,9 +84,7 @@ class RoleManagerService:
 
         missing = cfg.missing_configuration()
         if missing:
-            print("[Roles] Awaiting configuration:")
-            for item in missing:
-                print(f"[Roles]   - {item}")
+            print(f"[Roles] Awaiting configuration ({len(missing)}): {'; '.join(missing)}")
 
     # ── Lookups ──
 
@@ -100,7 +105,7 @@ class RoleManagerService:
             Permission.VIEW_RECORD, actor, target,
             actor_discord_id=context.actor_discord_id, origin=context.origin,
         )
-        print(permissions.audit_line(context, Permission.VIEW_RECORD, decision, target))
+        debug(permissions.audit_line(context, Permission.VIEW_RECORD, decision, target))
 
         if not decision.allowed:
             return ActionResult.denied(decision.reason, permission=Permission.VIEW_RECORD)
@@ -126,7 +131,7 @@ class RoleManagerService:
             Permission.REGISTER_SELF, actor, actor,
             actor_discord_id=context.actor_discord_id, origin=context.origin,
         )
-        print(permissions.audit_line(context, Permission.REGISTER_SELF, decision, actor))
+        debug(permissions.audit_line(context, Permission.REGISTER_SELF, decision, actor))
 
         if not decision.allowed:
             return ActionResult.denied(decision.reason, permission=Permission.REGISTER_SELF)
@@ -169,7 +174,7 @@ class RoleManagerService:
         if auth_url is None:
             return ActionResult.error(state_or_error)
 
-        print(f"{context.log_prefix()} Registration started for "
+        debug(f"{context.log_prefix()} Registration started for "
               f"{context.actor_discord_id} (OAuth).")
 
         return ActionResult.success(
@@ -259,11 +264,11 @@ class RoleManagerService:
         in_group = await roblox_synchronizer.is_group_member(roblox_id, cfg)
 
         if in_group is True:
-            print(f"[Roles] {roblox_id} is in the Roblox group -> {cfg.rank(target).key}")
+            debug(f"[Roles] {roblox_id} is in the Roblox group -> {cfg.rank(target).key}")
             return cfg.rank(target).key, True
 
         if in_group is False:
-            print(f"[Roles] {roblox_id} is NOT in the Roblox group -> {default_rank}")
+            debug(f"[Roles] {roblox_id} is NOT in the Roblox group -> {default_rank}")
         else:
             print(f"[Roles] Roblox group membership for {roblox_id} could not be "
                   f"verified; using {default_rank}.")
@@ -325,6 +330,13 @@ class RoleManagerService:
             return ActionResult.error(f"Could not create the record: {exc}")
 
         job = self.sync_queue.enqueue(saved, reason="registration")
+        self.audit.post(
+            "📝 New registration", kind="add", target=saved,
+            fields=[("Rank", self._rank_label(cfg, saved.rank_key)),
+                    ("Roblox", f"{roblox_username or '?'} ({roblox_id})"),
+                    ("In Roblox group", {True: "yes", False: "no", None: "unknown"}[in_group])],
+            origin=context.origin,
+        )
 
         # Deliberately says nothing about the sheet row or section: where a record
         # physically sits is an implementation detail that moves on every layout
@@ -385,8 +397,13 @@ class RoleManagerService:
             ))
             self.sync_queue.enqueue(saved, reason="joined the Roblox group")
             promoted.append(saved)
-            print(f"[Roles] {saved.username or saved.discord_id} joined the Roblox "
+            debug(f"[Roles] {saved.username or saved.discord_id} joined the Roblox "
                   f"group: {applicant.key} -> {joined.key} (rev {saved.revision}).")
+            self.audit.post(
+                "⬆️ Promoted on joining the Roblox group", kind="system", target=saved,
+                fields=[("Rank", f"{applicant.display} → {joined.display}")],
+                origin=ActionOrigin.SYSTEM,
+            )
 
         return promoted
 
@@ -406,8 +423,12 @@ class RoleManagerService:
         if not result.ok:
             return ActionResult.invalid(result.error)
 
+        previous_tz = target.timezone
         updated = target.with_changes(timezone=result.canonical)
         saved = await self._commit(updated, "set timezone")
+        if saved.discord_id != context.actor_discord_id:
+            self._audit_change(context, "🕒 Timezone changed", saved,
+                               "Timezone", previous_tz, result.canonical)
 
         # Timezone does not affect Discord or Roblox roles, so no sync job.
         return ActionResult.success(
@@ -439,8 +460,9 @@ class RoleManagerService:
             actor_discord_id=context.actor_discord_id,
         )
         if not ceiling.allowed:
-            print(f"{context.log_prefix()} AUTHZ DENY {Permission.SET_RANK} "
+            debug(f"{context.log_prefix()} AUTHZ DENY {Permission.SET_RANK} "
                   f"actor={context.actor_discord_id} rank={rank.key} :: {ceiling.reason}")
+            self._audit_denial(context, Permission.SET_RANK, ceiling.reason, target=target)
             return ActionResult.denied(ceiling.reason, permission=Permission.SET_RANK)
 
         if target.rank_key == rank.key:
@@ -457,6 +479,8 @@ class RoleManagerService:
 
         job = self.sync_queue.enqueue(saved, reason="rank change")
         placement = layout.describe_placement(saved, self.repository.live_records(), cfg)
+        self._audit_change(context, "🎖️ Rank changed", saved, "Rank",
+                           self._rank_label(cfg, previous_rank), rank.display)
 
         return ActionResult.success(
             f"{saved.username or saved.discord_id} is now **{rank.display}** "
@@ -544,6 +568,8 @@ class RoleManagerService:
         )
 
         job = self.sync_queue.enqueue(saved, reason="branch change")
+        self._audit_change(context, "🏷️ Branches changed", saved, "Branches",
+                           cfg.branches_display(previous) or "N/A", new_display)
         replaced = (
             f" (replacing {cfg.branches_display(previous)})" if previous else ""
         )
@@ -631,6 +657,8 @@ class RoleManagerService:
             f"set primary line {target.primary_line or 'N/A'} -> {line or 'N/A'}",
         )
         job = self.sync_queue.enqueue(saved, reason="primary role change", targets=["ROBLOX"])
+        self._audit_change(context, "🔀 Roblox primary role changed", saved, "Primary role",
+                           self._line_label(cfg, target.primary_line), self._line_label(cfg, line))
 
         return ActionResult.success(
             f"{name}'s Roblox primary role is now the **{self._line_label(cfg, line)}**. "
@@ -652,8 +680,9 @@ class RoleManagerService:
             Permission.TOGGLE_BRANCH_ROLES, actor, actor,
             actor_discord_id=context.actor_discord_id, origin=context.origin,
         )
-        print(permissions.audit_line(context, Permission.TOGGLE_BRANCH_ROLES, decision))
+        debug(permissions.audit_line(context, Permission.TOGGLE_BRANCH_ROLES, decision))
         if not decision.allowed:
+            self._audit_denial(context, Permission.TOGGLE_BRANCH_ROLES, decision.reason)
             return ActionResult.denied(decision.reason, permission=Permission.TOGGLE_BRANCH_ROLES)
 
         cfg = roles_config.current()
@@ -666,8 +695,13 @@ class RoleManagerService:
         # synchronizer treats every choice as the mainline even before the
         # sheet catches up.
         roles_state.set_branch_roles_enabled(enabled, context.actor_discord_id)
-        print(f"{context.log_prefix()} Branch-line Roblox roles "
+        debug(f"{context.log_prefix()} Branch-line Roblox roles "
               f"{'ENABLED' if enabled else 'DISABLED'} by {context.actor_discord_id}.")
+        self.audit.post(
+            f"⚙️ Branch-line Roblox roles {'enabled' if enabled else 'disabled'}",
+            kind="admin", actor=actor, actor_id=context.actor_discord_id,
+            origin=context.origin,
+        )
 
         if enabled:
             # Nobody's choice changed, but a line set by hand on the sheet while
@@ -677,7 +711,7 @@ class RoleManagerService:
             self.sync_queue.enqueue_many(chosen, reason="branch roles enabled")
             return ActionResult.success(
                 "Branch-line Roblox roles are **enabled**. Members can switch their "
-                "primary role with `/set primary`; everyone stays on the mainline "
+                "primary role with `/aria set primary`; everyone stays on the mainline "
                 "until they do.",
                 enabled=True,
             )
@@ -703,7 +737,7 @@ class RoleManagerService:
                     f"role is moved to the mainline regardless.")
 
         self.sync_queue.enqueue_many(moved, reason="branch roles disabled")
-        print(f"[Roles] Branch roles disabled: {len(moved)} member(s) moved to the mainline.")
+        debug(f"[Roles] Branch roles disabled: {len(moved)} member(s) moved to the mainline.")
 
         return ActionResult.success(
             f"Branch-line Roblox roles are **disabled**. {len(moved)} member(s) "
@@ -727,13 +761,13 @@ class RoleManagerService:
         """Add or remove one grantable role on a record.
 
         A grantable role is a modifier, not a rank: column F, the category and
-        the member's standing in the permission system are untouched. Authority
-        to hand one out is exactly the authority to set the member's rank.
+        the member's standing in the permission system are untouched. Gated by
+        GRANT_ROLE, which uses the SET_RANK rule until it is given one of its own.
         """
         cfg = roles_config.current()
 
         allowed, target, denial = self._authorize(
-            context, Permission.SET_RANK, target_discord_id
+            context, Permission.GRANT_ROLE, target_discord_id
         )
         if not allowed:
             return denial
@@ -783,6 +817,12 @@ class RoleManagerService:
         saved = await self._commit(target, f"{verb} {key}", transform=apply)
 
         job = self.sync_queue.enqueue(saved, reason=f"{verb} {key}")
+        self.audit.post(
+            f"{'➕ Grantable role given' if give else '➖ Grantable role revoked'}: {display}",
+            kind="add" if give else "remove",
+            actor=self.actor_record(context), actor_id=context.actor_discord_id,
+            target=saved, origin=context.origin,
+        )
 
         if give:
             effect = []
@@ -832,8 +872,11 @@ class RoleManagerService:
                 "It cannot be set on a person."
             )
 
+        previous_status = target.status.value if target.status else "unset"
         updated = target.with_changes(status=status)
         saved = await self._commit(updated, f"set status {status.value}")
+        self._audit_change(context, "📶 Status changed", saved, "Status",
+                           previous_status, status.value)
 
         return ActionResult.success(
             f"Status for {saved.label()} set to **{status.value}**.", record=saved,
@@ -862,6 +905,10 @@ class RoleManagerService:
             updated = updated.with_changes(status=implied)
 
         saved = await self._commit(updated, "set LOA")
+        self._audit_change(context, "🌴 LOA recorded" if parsed.value.raw else "🌴 LOA cleared",
+                           saved, "LOA",
+                           loa.describe(loa.LOAValue.from_storage(target.loa_raw)) if target.loa_raw else "none",
+                           loa.describe(parsed.value) if parsed.value.raw else "none")
 
         if not parsed.value.raw:
             return ActionResult.success(
@@ -897,9 +944,10 @@ class RoleManagerService:
             Permission.FORCE_SYNC, actor, target or actor,
             actor_discord_id=context.actor_discord_id, origin=context.origin,
         )
-        print(permissions.audit_line(context, Permission.FORCE_SYNC, decision, target))
+        debug(permissions.audit_line(context, Permission.FORCE_SYNC, decision, target))
 
         if not decision.allowed:
+            self._audit_denial(context, Permission.FORCE_SYNC, decision.reason)
             return ActionResult.denied(decision.reason, permission=Permission.FORCE_SYNC)
 
         await self.repository.load()
@@ -911,14 +959,23 @@ class RoleManagerService:
                     f"No PERSONNEL record for <@{target_discord_id}>."
                 )
             if clean:
+                self.audit.post("🔄 Clean re-sync", kind="admin", actor=actor,
+                                actor_id=context.actor_discord_id, target=target,
+                                origin=context.origin)
                 return await self._clean_sync(context, target)
             self.sync_queue.enqueue(target, reason="forced")
+            self.audit.post("🔄 Re-sync", kind="admin", actor=actor,
+                            actor_id=context.actor_discord_id, target=target,
+                            origin=context.origin)
             return ActionResult.success(
                 f"Synchronization queued for {target.label()}.", record=target,
             )
 
         records = self.repository.live_records()
         jobs = self.sync_queue.enqueue_many(records, reason="forced (all)")
+        self.audit.post("🔄 Re-sync of everyone", kind="admin", actor=actor,
+                        actor_id=context.actor_discord_id,
+                        lines=[f"{len(jobs)} record(s) queued."], origin=context.origin)
         return ActionResult.success(
             f"Synchronization queued for {len(jobs)} record(s)."
         )
@@ -935,7 +992,7 @@ class RoleManagerService:
 
         cfg = roles_config.current()
         dry_run = not cfg.sync.enabled
-        print(f"{context.log_prefix()} CLEAN SYNC of {target.label()} "
+        debug(f"{context.log_prefix()} CLEAN SYNC of {target.label()} "
               f"requested by {context.actor_discord_id}{' (dry run)' if dry_run else ''}.")
 
         outcomes = await discord_synchronizer.clean_sync_record(target, cfg, dry_run)
@@ -970,9 +1027,10 @@ class RoleManagerService:
             Permission.RESTRUCTURE_SHEET, actor, actor,
             actor_discord_id=context.actor_discord_id, origin=context.origin,
         )
-        print(permissions.audit_line(context, Permission.RESTRUCTURE_SHEET, decision))
+        debug(permissions.audit_line(context, Permission.RESTRUCTURE_SHEET, decision))
 
         if not decision.allowed:
+            self._audit_denial(context, Permission.RESTRUCTURE_SHEET, decision.reason)
             return ActionResult.denied(decision.reason, permission=Permission.RESTRUCTURE_SHEET)
 
         await self.repository.load()
@@ -1002,6 +1060,15 @@ class RoleManagerService:
         except RoleManagerError as exc:
             return ActionResult.error(f"Restructure failed: {exc}")
 
+        self.audit.post(
+            "🧹 Sheet restructured" + (f" — {len(purged)} incomplete row(s) purged" if purged else ""),
+            kind="admin", actor=actor, actor_id=context.actor_discord_id,
+            lines=[plan.summary()] + (
+                ["Purged: " + ", ".join((r.username or f"row {r.row}") for r in purged[:25])]
+                if purged else []),
+            origin=context.origin,
+        )
+
         if purged:
             names = ", ".join((r.username or f"row {r.row}") for r in purged[:15])
             more = f" (+{len(purged) - 15} more)" if len(purged) > 15 else ""
@@ -1022,7 +1089,7 @@ class RoleManagerService:
             Permission.ADMIN_INSPECT, actor, actor,
             actor_discord_id=context.actor_discord_id, origin=context.origin,
         )
-        print(permissions.audit_line(context, Permission.ADMIN_INSPECT, decision))
+        debug(permissions.audit_line(context, Permission.ADMIN_INSPECT, decision))
 
         if not decision.allowed:
             return ActionResult.denied(decision.reason, permission=Permission.ADMIN_INSPECT)
@@ -1035,7 +1102,7 @@ class RoleManagerService:
         if not report["sheet_ready"]:
             lines.append(
                 f"⚠️ **Sheet not ready for use** — {len(report['incomplete'])} row(s) "
-                f"have no Discord ID or record UID. Run `/roles restructure "
+                f"have no Discord ID or record UID. Run `/aria admin restructure "
                 f"purge_incomplete: True` to clear them."
             )
             lines.append("")
@@ -1070,7 +1137,295 @@ class RoleManagerService:
 
         return ActionResult.success("\n".join(lines), detail=report)
 
+    async def reload_config(self, context):
+        """Re-read roles_config.json. Gated like the administrative report."""
+        allowed = await self.inspect(context)
+        if not allowed.ok:
+            return allowed
+
+        cfg = roles_config.reload()
+        missing = cfg.missing_configuration()
+        summary = (
+            f"Configuration reloaded: **{len(cfg.ranks)}** rank(s), "
+            f"**{len(cfg.branches)}** branch(es), "
+            f"**{len(cfg.grantable_roles)}** grantable role(s), "
+            f"**{sum(len(ids) for ids in cfg.general_roles.values())}** general role(s)."
+        )
+        if missing:
+            summary += "\n\n**Still missing:**\n" + "\n".join(f"• {m}" for m in missing)
+
+        self.audit.post("⚙️ Configuration reloaded", kind="admin",
+                        actor=self.actor_record(context),
+                        actor_id=context.actor_discord_id, origin=context.origin)
+        return ActionResult.success(summary)
+
+    # ── Events ──
+
+    def _authorize_events(self, context):
+        """CREATE_EVENT for the actor themselves. Returns (actor, denial_or_None)."""
+        actor = self.actor_record(context)
+        decision = permissions.check(
+            Permission.CREATE_EVENT, actor, actor,
+            actor_discord_id=context.actor_discord_id, origin=context.origin,
+        )
+        debug(permissions.audit_line(context, Permission.CREATE_EVENT, decision))
+        if not decision.allowed:
+            self._audit_denial(context, Permission.CREATE_EVENT, decision.reason)
+            return actor, ActionResult.denied(decision.reason, permission=Permission.CREATE_EVENT)
+        return actor, None
+
+    def event_offset(self, discord_id, timezone_input=None):
+        """(offset_minutes, label) the creator's times are read in.
+
+        An explicit timezone wins; otherwise the one on their PERSONNEL record;
+        otherwise UTC. Returns (None, error) for an unusable explicit one.
+        """
+        if timezone_input:
+            result = timezones.normalize(timezone_input)
+            if not result.ok:
+                return None, result.error
+            return timezones.offset_minutes(result.canonical), result.canonical
+        record = self.repository.by_discord_id(discord_id)
+        stored = record.timezone if record else ""
+        offset = timezones.offset_minutes(stored) if stored else None
+        if offset is None:
+            return 0, "UTC"
+        return offset, timezones.normalize(stored).canonical
+
+    async def create_event(self, context, name, date_text, time_text, description="",
+                           timezone_input=None, roles=(), reminder=True):
+        """Announce an event, and schedule its reminder.
+
+        `roles` is [(role_id, guild_id, is_everyone)] from the command, so the
+        checks below work on what Discord resolved rather than on text.
+        """
+        cfg = roles_config.current()
+        actor, denial = self._authorize_events(context)
+        if denial:
+            return denial
+
+        settings = cfg.events
+        if not settings.channel_id:
+            return ActionResult.error("No event channel is configured (events.channel_id).")
+
+        name = " ".join(str(name or "").split())
+        if not name:
+            return ActionResult.invalid("The event needs a name.")
+        # Slash command text cannot hold a line break; "\n" typed literally becomes one.
+        description = str(description or "").replace("\\n", "\n").strip()
+
+        offset, tz_label = self.event_offset(context.actor_discord_id, timezone_input)
+        if offset is None:
+            return ActionResult.invalid(tz_label)
+
+        start, error = roles_events.resolve_start(date_text, time_text, offset)
+        if error:
+            return ActionResult.invalid(error)
+        start_ts = int(start.timestamp())
+        now = time.time()
+        if start_ts <= now + 60:
+            return ActionResult.invalid(
+                f"That is <t:{start_ts}:F> (read as {tz_label}), which is not in the "
+                f"future. Check the date, the time and the timezone."
+            )
+        if start_ts > now + settings.max_days_ahead * 86400:
+            return ActionResult.invalid(
+                f"Events can be scheduled at most {settings.max_days_ahead} days ahead."
+            )
+
+        role_ids = []
+        for role_id, guild_id, is_everyone in roles or ():
+            if is_everyone:
+                return ActionResult.invalid(
+                    "@everyone cannot be pinged by an event. Pick the roles to notify."
+                )
+            if cfg.discord.main_guild_id and guild_id != cfg.discord.main_guild_id:
+                return ActionResult.invalid(
+                    "The roles to notify must be roles of the main server, where the "
+                    "event is announced. Run the command there to pick them."
+                )
+            if role_id not in role_ids:
+                role_ids.append(role_id)
+        if not role_ids:
+            role_ids = list(settings.default_ping_role_ids)
+
+        reminder_minutes = settings.reminder_minutes
+        reminder_note = ""
+        if reminder and start_ts - now <= reminder_minutes * 60:
+            reminder_note = (f"\nNo reminder: the event starts in less than "
+                             f"{reminder_minutes} minutes.")
+
+        event = {
+            "id": self.events.store.new_id(),
+            "name": name[:100],
+            "description": description[:2000],
+            "start": start_ts,
+            "timezone": tz_label,
+            "roles": role_ids,
+            "reminder": bool(reminder),
+            "reminder_minutes": reminder_minutes,
+            "reminder_sent": bool(reminder_note),
+            "creator_id": context.actor_discord_id,
+            "creator_rank_order": permissions.rank_order(actor, cfg),
+            "channel_id": settings.channel_id,
+            "message_id": None,
+            "guild_id": cfg.discord.main_guild_id,
+            "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "cancelled": False,
+            "attendees": [],
+        }
+
+        message, warnings, error = await self.events.announce(event)
+        if message is None:
+            return ActionResult.error(f"The event was not created: {error}.")
+        event["message_id"] = message.id
+        event["jump_url"] = message.jump_url
+        self.events.store.add(event)
+
+        self.audit.post(
+            f"📅 Event created: {event['name']}", kind="event", actor=actor,
+            actor_id=context.actor_discord_id,
+            fields=[("When", f"<t:{start_ts}:F>"), ("Pings", roles_events.mentions(role_ids) or "none"),
+                    ("Reminder", f"{reminder_minutes} min before" if reminder else "off"),
+                    ("ID", event["id"])],
+            lines=[message.jump_url], origin=context.origin,
+        )
+
+        lines = [
+            f"**{event['name']}** announced in <#{settings.channel_id}> for "
+            f"<t:{start_ts}:F> (<t:{start_ts}:R>).",
+            f"Times were read as **{tz_label}**; the time above is shown in yours.",
+            f"Reminder: {f'{reminder_minutes} minutes before' if reminder and not reminder_note else 'off'}."
+            + reminder_note,
+            f"Event ID `{event['id']}` — cancel with `/aria event cancel`.",
+        ]
+        lines.extend(f"⚠️ {w}" for w in warnings)
+        return ActionResult.success("\n".join(lines), event_id=event["id"],
+                                    jump_url=message.jump_url)
+
+    async def cancel_event(self, context, event_id):
+        """Cancel an upcoming event: no reminder, and the announcement says so.
+
+        Its creator may always cancel it; anyone else with CREATE_EVENT needs a
+        rank at least as senior as the creator's was when they created it.
+        """
+        cfg = roles_config.current()
+        actor, denial = self._authorize_events(context)
+        if denial:
+            return denial
+
+        event = self.events.store.get(event_id)
+        if event is None:
+            return ActionResult.not_found(f"No event with ID `{event_id}`.")
+        if event.get("cancelled"):
+            return ActionResult.invalid(f"**{event['name']}** is already cancelled.")
+        if event["start"] <= time.time():
+            return ActionResult.invalid(f"**{event['name']}** has already started.")
+
+        bootstrap = context.actor_discord_id in cfg.permissions.bootstrap_discord_ids
+        own = event.get("creator_id") == context.actor_discord_id
+        actor_order = permissions.rank_order(actor, cfg)
+        creator_order = event.get("creator_rank_order")
+        if not (bootstrap or own or (actor_order is not None and creator_order is not None
+                                     and actor_order >= creator_order)):
+            reason = (f"**{event['name']}** was created by <@{event['creator_id']}>, who "
+                      f"outranks you. Only they or someone of at least their rank can "
+                      f"cancel it.")
+            self._audit_denial(context, Permission.CREATE_EVENT, reason)
+            return ActionResult.denied(reason, permission=Permission.CREATE_EVENT)
+
+        event["cancelled"] = True
+        event["cancelled_by"] = context.actor_discord_id
+        self.events.store.save()
+        problem = await self.events.mark_cancelled(event)
+
+        self.audit.post(
+            f"❌ Event cancelled: {event['name']}", kind="event", actor=actor,
+            actor_id=context.actor_discord_id,
+            fields=[("Was scheduled", f"<t:{event['start']}:F>"), ("Created by", f"<@{event['creator_id']}>"),
+                    ("ID", event["id"])],
+            origin=context.origin,
+        )
+        message = f"**{event['name']}** (<t:{event['start']}:F>) is cancelled; no reminder will be sent."
+        if problem:
+            message += f"\n⚠️ The announcement itself could not be updated: {problem}."
+        return ActionResult.success(message, event_id=event["id"])
+
+    async def schedule(self, context, member_role_ids=()):
+        """Upcoming events, for anyone — no record or permission needed.
+
+        `member_role_ids` are the asker's roles in the main server; events that
+        ping one of them are highlighted.
+        """
+        upcoming = self.events.store.upcoming()
+        if not upcoming:
+            return ActionResult.success("No upcoming events.", title="📅 Upcoming events")
+
+        shown = upcoming[:15]
+        lines = roles_events.schedule_lines(
+            shown, member_role_ids=member_role_ids, member_id=context.actor_discord_id,
+        )
+        if len(upcoming) > len(shown):
+            lines.append(f"…and {len(upcoming) - len(shown)} more.")
+        if any(set(e.get("roles") or ()) & set(member_role_ids or ()) for e in shown):
+            lines.append("\n⭐ = pings a role you have. Open an event to mark yourself as attending.")
+        else:
+            lines.append("\nOpen an event to mark yourself as attending.")
+        return ActionResult.success("\n".join(lines), title="📅 Upcoming events")
+
+    async def list_events(self, context):
+        actor, denial = self._authorize_events(context)
+        if denial:
+            return denial
+        upcoming = self.events.store.upcoming()
+        if not upcoming:
+            return ActionResult.success("No upcoming events.")
+        lines = []
+        for event in upcoming[:20]:
+            reminder = ("reminder sent" if event.get("reminder_sent") else
+                        f"reminder {event['reminder_minutes']} min before") if event.get("reminder") \
+                else "no reminder"
+            lines.append(f"`{event['id']}` **{event['name']}** — <t:{event['start']}:F> "
+                         f"(<t:{event['start']}:R>) · by <@{event['creator_id']}> · "
+                         f"👥 {roles_events.attendee_count(event)} · {reminder}")
+        if len(upcoming) > 20:
+            lines.append(f"…and {len(upcoming) - 20} more.")
+        return ActionResult.success("\n".join(lines))
+
+    # ── Audit helpers ──
+
+    @staticmethod
+    def _rank_label(cfg, rank_key):
+        rank = cfg.rank(rank_key)
+        return rank.display if rank else (rank_key or "unranked")
+
+    def _audit_change(self, context, title, record, field, before, after):
+        self.audit.post(
+            title, kind="change",
+            actor=self.actor_record(context), actor_id=context.actor_discord_id,
+            target=record, fields=[(field, f"{before or 'unset'} → {after or 'unset'}")],
+            origin=context.origin,
+        )
+
     # ── Internals ──
+
+    #: Refusals worth a line in the audit channel: attempts at authority the
+    #: member does not have. Read-only refusals (viewing a record) are not.
+    AUDITED_DENIALS = frozenset({
+        Permission.SET_RANK, Permission.SET_BRANCH, Permission.GRANT_ROLE,
+        Permission.TOGGLE_BRANCH_ROLES, Permission.FORCE_SYNC,
+        Permission.RESTRUCTURE_SHEET, Permission.CREATE_EVENT,
+    })
+
+    def _audit_denial(self, context, permission, reason, target=None, target_id=None):
+        if permission not in self.AUDITED_DENIALS:
+            return
+        self.audit.post(
+            f"⛔ Refused: {Permission.label(permission)}",
+            kind="denied", actor=self.actor_record(context),
+            actor_id=context.actor_discord_id, target=target, target_id=target_id,
+            lines=[reason], origin=context.origin,
+        )
 
     def _authorize(self, context, permission, target_discord_id):
         """Resolve actor + target and run the permission check.
@@ -1084,9 +1439,11 @@ class RoleManagerService:
             permission, actor, target,
             actor_discord_id=context.actor_discord_id, origin=context.origin,
         )
-        print(permissions.audit_line(context, permission, decision, target))
+        debug(permissions.audit_line(context, permission, decision, target))
 
         if not decision.allowed:
+            self._audit_denial(context, permission, decision.reason,
+                               target=target, target_id=target_discord_id)
             return False, target, ActionResult.denied(
                 decision.reason, permission=permission,
                 unconfigured=decision.unconfigured,
@@ -1095,7 +1452,7 @@ class RoleManagerService:
         if target is None:
             return False, None, ActionResult.not_found(
                 f"No PERSONNEL record for <@{target_discord_id}>. "
-                f"They need to /register first."
+                f"They need to /aria register first."
             )
 
         return True, target, None
@@ -1146,7 +1503,7 @@ class RoleManagerService:
 
             saved = await self.repository.save_record(merged)
 
-        print(f"[Roles] {reason}: {saved.label()} (rev {saved.revision})")
+        debug(f"[Roles] {reason}: {saved.label()} (rev {saved.revision})")
         return saved
 
     def _describe_record(self, record):

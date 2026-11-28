@@ -13,8 +13,11 @@ presence from the inventory bot. If a separate bot is not wanted, call
 import discord
 from discord import app_commands
 
+from logutil import debug
 from roles import config as roles_config
+from roles.audit import audit_log
 from roles.commands import register_commands
+from roles.events import AttendButton, manager as event_manager
 from roles.discord_sync import synchronizer as discord_synchronizer
 from roles.poller import SheetPoller
 from roles.service import service
@@ -38,7 +41,10 @@ async def attach_to(client):
     module's own client.
     """
     discord_synchronizer.set_client(client)
+    audit_log.set_client(client)
+    client.add_dynamic_items(AttendButton)
     await service.start(discord_client=client)
+    event_manager.start(client)
     client.loop.create_task(poller.run(client))
 
 
@@ -49,6 +55,8 @@ async def on_ready():
 
     if not _initialized:
         register_commands(tree)
+        # Event "Attending" buttons, including ones posted before this start.
+        bot.add_dynamic_items(AttendButton)
         try:
             synced = await tree.sync()
             # Names what Discord actually accepted, subcommands included, so a
@@ -66,7 +74,9 @@ async def on_ready():
                   f"Discord keeps showing the previous command list until a sync succeeds.")
 
         discord_synchronizer.set_client(bot)
+        audit_log.set_client(bot)
         await service.start(discord_client=bot)
+        event_manager.start(bot)
 
         # Structural setup is only meaningful once real configuration exists.
         if roles_config.current().is_configured():
@@ -76,13 +86,15 @@ async def on_ready():
                 print(f"[Roles] Sheet structure setup failed: {type(exc).__name__}: {exc}")
         else:
             print("[Roles] Unconfigured — skipping sheet structure setup. "
-                  "Fill in roles_config.json, then run /roles reload.")
+                  "Fill in roles_config.json, then run /aria admin reload.")
 
         bot.loop.create_task(poller.run(bot))
         _initialized = True
     else:
         print("[Roles] Reconnected (skipping re-initialization).")
         discord_synchronizer.set_client(bot)
+        audit_log.set_client(bot)
+        event_manager.set_client(bot)
         try:
             await service.repository.load()
         except Exception as exc:
@@ -112,4 +124,4 @@ async def on_member_join(member):
     if record is None:
         return
     service.sync_queue.enqueue(record, reason=f"rejoined {member.guild.name}")
-    print(f"[Roles] {record.label()} rejoined {member.guild.name} — sync queued.")
+    debug(f"[Roles] {record.label()} rejoined {member.guild.name} — sync queued.")

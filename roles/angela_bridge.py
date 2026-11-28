@@ -22,6 +22,7 @@ it is unclear, and explain the outcome in her own voice.
 
 import json
 import re
+from logutil import debug
 
 from roles import config as roles_config
 from roles.models import ActionContext, ActionOrigin, ActionResult, ActionStatus
@@ -500,7 +501,7 @@ async def execute(proposed, actor_discord_id, guild_id=None, channel_id=None,
     # instead, so they can tell "themselves" apart from "nobody".
     target_id = None if resolved is SELF else resolved
 
-    print(
+    debug(
         f"{context.log_prefix()} ANGELA action={action} actor={actor_discord_id} "
         f"target={target_id if target_id else 'self' if resolved is SELF else 'unresolved'} "
         f"args={ {k: v for k, v in args.items() if k != 'user'} }"
@@ -700,7 +701,7 @@ async def handle_message(message, cleaned_text):
             ActionResult.invalid(
                 "I could not send you a direct message, and this link must not be "
                 "posted in a channel. Enable DMs from server members, or use the "
-                "/register command instead."
+                "/aria register command instead."
             ),
             cleaned_text, message.author.display_name,
         )

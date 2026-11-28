@@ -54,6 +54,30 @@ back to the sheet.
 | `angela_bridge.py` | Angela's interface. Proposes actions; holds no authority. |
 | `timezones.py` | Canonical timezone format. |
 | `loa.py` | LOA storage — **format deliberately undefined**. |
+| `audit.py` | Who-did-what entries posted to the audit channel. |
+| `events.py` | Event announcements, the reminder loop and `events.json`. |
+| `../storage.py` | Where persistent files live (one data directory), atomic JSON writes. |
+| `../logutil.py` | Console verbosity: routine lines only with `VERBOSE_LOGS=1`. |
+
+---
+
+## Commands
+
+Everything is under one root, `/aria <area> <action>`:
+
+| Command | |
+|---|---|
+| `/aria register` | Register yourself (Roblox verification) |
+| `/aria whois [user]` | Show a record |
+| `/aria schedule` | Upcoming events and attendance — anyone |
+| `/aria set rank \| branch \| primary \| status \| timezone \| loa` | Change a record |
+| `/aria grant add \| remove` | Grantable roles |
+| `/aria event create \| cancel \| list` | Events |
+| `/aria admin sync \| restructure \| status \| reload \| branch-roles` | Administration |
+
+Discord replaces the old `/register`, `/set …`, `/grant …` commands on the bot's
+first sync after the update; a client may need a restart (Ctrl+R) to stop
+offering them.
 
 ---
 
@@ -173,14 +197,14 @@ desired = (the above − roles a held grantable role cancels)
           | roles a held grantable role adds
 ```
 
-A member can belong to several branches. `/set branch` takes up to five and
+A member can belong to several branches. `/aria set branch` takes up to five and
 **replaces** the member's branches with exactly those: someone in ECHELON who is
 set to INTELLIGENCE ends up in INTELLIGENCE only. `N/A` on its own removes every
 branch.
 
 ### Clean sync
 
-`/aria sync user:@x clean:True` clears residue a normal sync leaves alone. In
+`/aria admin sync user:@x clean:True` clears residue a normal sync leaves alone. In
 the main server and every branch server the member is in, it removes **every**
 role the bot is able to remove — managed or not, including hand-given roles and
 other bots' roles — and gives back exactly what the record calls for. Each server
@@ -199,7 +223,7 @@ branch key means that branch's own server, for every registered member who is in
 it. A grantable role cancels one for a particular member by listing it in
 `remove_discord_role_ids`. They are managed, so they come off when the record is
 removed. Existing members pick up newly added general roles on the next
-`/aria sync`.
+`/aria admin sync`.
 
 Reconciliation is `add = desired − current`, `remove = (managed ∩ current) −
 desired`, where `managed` is every role ID the configuration owns in that server.
@@ -252,7 +276,7 @@ permission system. It only adjusts Discord roles, in exactly one server.
   Discord, so each server applies the IDs that exist in it and ignores the rest —
   there is nothing to label per server. `validate_configuration()` reports an ID
   that exists in none of the role's servers.
-- **Commands:** `/grant add user role` and `/grant remove user role`. Angela
+- **Commands:** `/aria grant add user role` and `/aria grant remove user role`. Angela
   takes the same requests (`grant_role` / `revoke_role`), through the same
   service methods and the same `SET_RANK` check.
 - **Authority:** whoever may use `SET_RANK` on the member. There is no separate
@@ -268,8 +292,8 @@ permission system. It only adjusts Discord roles, in exactly one server.
 - **Add wins.** If one held grantable role adds a role another one cancels, the
   member keeps it.
 - **Deleted from the config while still held:** ignored by synchronization,
-  listed by `/aria whois` as *not configured*, counted by `/aria status`, and
-  still revocable with `/grant remove`.
+  listed by `/aria whois` as *not configured*, counted by `/aria admin status`, and
+  still revocable with `/aria grant remove`.
 
 ---
 
@@ -277,7 +301,7 @@ permission system. It only adjusts Discord roles, in exactly one server.
 
 A record does not vanish from the sheet on its own. If it is deleted, the person
 is no longer personnel, so their access goes with the record and re-entry
-requires `/register` again.
+requires `/aria register` again.
 
 **Discord** (`sync.on_removal_strip_discord`, default `true`): every managed role
 is removed, in the main server **and every configured branch server** — not just
@@ -300,9 +324,9 @@ roles survive, exactly as on Discord.
 **Durability.** The row is already gone when the revocation is detected, so a
 restart mid-strip would lose it — the next poll has nothing left to diff against.
 Removal jobs therefore carry their own record snapshot and are persisted to
-`data/roles_pending_removals.json` the moment they are created, replayed on
+`roles_pending_removals.json` in the data directory the moment they are created, replayed on
 startup, and only cleared once the strip succeeds. A revocation that fails
-permanently stays in that file *and* the dead-letter list, and `/roles status`
+permanently stays in that file *and* the dead-letter list, and `/aria admin status`
 reports it as an incomplete revocation — an unfinished access revocation should
 be loud, not filed away. If the record reappears on the sheet before the job
 runs, the revocation is cancelled rather than applied to a current member.
@@ -311,7 +335,7 @@ runs, the revocation is cancelled rather than applied to a current member.
 
 ## Account verification (registration)
 
-`registration.verification_method` selects how `/register` proves that a Discord
+`registration.verification_method` selects how `/aria register` proves that a Discord
 user owns a Roblox account:
 
 - **`OAUTH`** (default) — Roblox OAuth 2.0 / OIDC. Asks the user directly.
@@ -341,7 +365,7 @@ start of the following poll, then synchronized like any rank change.
 
 It is deliberately narrow: it only ever moves a record that *still* holds the
 applicant rank, only to the one configured rank, and it never demotes — leaving
-the group changes nothing. This is the one place besides `/register` where
+the group changes nothing. This is the one place besides `/aria register` where
 something read from Roblox is written to the sheet. A consequence worth knowing:
 setting someone who is in the group back to the applicant rank by hand does not
 stick, because the next check promotes them again.
@@ -349,7 +373,7 @@ stick, because the next check promotes them again.
 ### The OAuth flow
 
 ```
-/register ──> begin() ──> authorization URL  (delivered PRIVATELY)
+/aria register ──> begin() ──> authorization URL  (delivered PRIVATELY)
                                │
                  user authorizes on roblox.com
                                │
@@ -382,8 +406,8 @@ requesting Discord ID.** That is the entire point of the `state` binding, and
 also its sharp edge. So the URL is returned in `ActionResult.detail`, never in
 `message` — an interface has to deliberately reach for it:
 
-- `/register` replies ephemerally.
-- Angela **DMs** it, and refuses (telling the user to use `/register`) if their
+- `/aria register` replies ephemerally.
+- Angela **DMs** it, and refuses (telling the user to use `/aria register`) if their
   DMs are closed. She never posts it in a channel.
 
 ### Security properties
@@ -394,10 +418,10 @@ also its sharp edge. So the URL is returned in `ActionResult.detail`, never in
   someone else's account.
 - PKCE S256 always. The verifier stays server-side, so an intercepted code is
   useless.
-- Re-running `/register` invalidates the previous link — one live link per user.
+- Re-running `/aria register` invalidates the previous link — one live link per user.
 - A failed exchange consumes the state, closing the binding window rather than
   leaving it open for retry.
-- **Every safeguard is re-run at completion**, not just at `/register`: the
+- **Every safeguard is re-run at completion**, not just at `/aria register`: the
   permission check, the main-guild check, the already-registered check and the
   duplicate-Roblox-account check. Time passes while the browser tab is open, and
   the tests cover both races (registered by another route in between; the Roblox
@@ -429,23 +453,23 @@ A member holds **exactly one** managed Roblox role: their **primary role**. Each
 rank maps a *mainline* role (its `N/A` entry) and optionally one role per branch
 (the *branch lines*). Everyone starts on the mainline.
 
-- **`/set primary`** — anyone may switch their own primary role between the
+- **`/aria set primary`** — anyone may switch their own primary role between the
   mainline and the line of any of their branches that maps a role at their rank.
   A member of both ECHELON and INTELLIGENCE at OPERATIONS COORDINATOR can choose
   between the mainline, ECHELON and INTELLIGENCE roles for that rank. Authority
   is the `SET_PRIMARY_ROLE` rule (configured: `SELF`). The choice is stored in
   technical column Z.
-- **`/aria branch-roles disable`** — switches branch lines off for everyone:
+- **`/aria admin branch-roles disable`** — switches branch lines off for everyone:
   nobody can switch to one, and everyone currently on one is moved back to the
   mainline (on the sheet, so re-enabling does not restore old choices). `enable`
   allows switching again. Authority is `TOGGLE_BRANCH_ROLES` (configured: rank
   order 14 and up, i.e. Executive Team and CEO). The switch is kept in
-  `data/roles_state.json`; `roblox.branch_roles_enabled` in the config is the
+  `roles_state.json` in the data directory; `roblox.branch_roles_enabled` in the config is the
   value used while that file does not exist.
 - **Falling back is automatic.** A chosen branch line only applies while it is
   available — the member still belongs to the branch, the branch maps a role at
   their current rank, and branch lines are enabled. Otherwise the mainline role
-  is used. Leaving the branch through `/set branch` also clears the choice.
+  is used. Leaving the branch through `/aria set branch` also clears the choice.
 
 Applied with the current Open Cloud multi-role endpoints — **not** the deprecated
 `PATCH /memberships/{id}` (UpdateGroupMembership), which modelled membership as a
@@ -566,6 +590,89 @@ request was incomplete. Now:
 
 ---
 
+## Audit log
+
+`discord.audit_channel_id` receives one embed per important action: who did it,
+to whom, and what changed (before → after). Covered: registrations; rank,
+branch, primary-role, status and LOA changes; timezone changes made for someone
+else; grantable roles given and revoked; events created and cancelled; re-syncs,
+restructures, config reloads and the branch-roles switch; applicants promoted on
+joining the Roblox group; and edits nobody typed a command for — values changed
+or rows added on the sheet by hand, and rows deleted (whose access is revoked).
+Refused attempts at rank, branch, grant, event and administrative actions are
+logged too. The footer says how it arrived: via /aria, via Angela, or automatic.
+
+Entries are queued and sent in the background, so a command never waits on the
+log and a broken channel never fails a change; a channel the bot cannot reach is
+reported on the console once, not per entry. Nobody is pinged by an entry. The
+bot needs View Channel, Send Messages and Embed Links there.
+
+---
+
+## Events
+
+`/aria event create` (permission `CREATE_EVENT`, rank order 7 and up) posts an
+announcement in `events.channel_id`:
+
+- **When** is rendered with Discord timestamp tags, so every reader sees their
+  own local time. The creator types the date and time in *their* timezone — the
+  one on their record, unless they pass `timezone:` (UTC if neither).
+- **Date** accepts `2026-12-05`, `5 Dec`, `Dec 5 2026`, a weekday, `today` or
+  `tomorrow`, and autocompletes the next two weeks. All-numeric day/month dates
+  (05.12.2026) are refused: members read them in different orders.
+- **Time** accepts `18:30` or `6:30pm`.
+- **Pings** up to three roles of the main server, or `events.default_ping_role_ids`
+  when none are picked. @everyone is refused.
+- **Reminder** (default on) pings the same roles again `events.reminder_minutes`
+  (15) before the start, as a reply to the announcement. An event starting
+  sooner than that gets no reminder, and says so.
+
+**Attendance** is the "✅ Attending (N)" button under each announcement: a
+click toggles the member in the event's `attendees` list, privately confirms it,
+and updates the count on the message. It is a persistent button (a discord.py
+`DynamicItem` keyed by the event id), so buttons posted before a restart keep
+working. It is disabled once the event starts or is cancelled.
+
+**`/aria schedule`** is for everyone — no record or permission needed. It lists
+upcoming events with their time, attendee count and a link to the
+announcement; events that ping a role the member holds in the main server are
+starred and bolded, and the ones they are attending say so.
+
+`/aria event cancel` marks the announcement cancelled and drops the reminder —
+by its creator, or by anyone with the permission whose rank is at least the
+creator's. `/aria event list` shows what is coming up.
+
+Events are stored in `events.json` in the data directory, and the reminder loop
+reloads them at startup: a restart between announcement and reminder does not
+lose the reminder, and one missed while the bot was down is still sent if the
+event has not started yet. Finished events are forgotten after
+`events.keep_days`.
+
+The bot needs View Channel, Send Messages and Embed Links in the event channel,
+and either **Mention @everyone, @here and All Roles** there or the pinged roles
+set as mentionable — otherwise the ping notifies nobody, which the creator is
+told.
+
+---
+
+## Persistent data
+
+Everything that must survive a redeploy goes in one data directory
+(`storage.py`): Angela's conversation history and profiles, pending
+revocations, the dead-letter list, the branch-roles switch and events. It is
+`DATA_DIR` if set, else `/data` if a volume is mounted there, else `data/` in
+the project — which on Koyeb is rebuilt on every deploy. The choice is printed
+at startup. Files are written atomically (temp file + rename), so a crash
+mid-write leaves the previous version rather than a corrupt one.
+
+## Console output
+
+Only startup, warnings and failures are printed. Routine activity — every poll,
+sync, permission decision and layout pass — is behind `VERBOSE_LOGS=1`, for
+debugging. The audit channel is the place to see who did what.
+
+---
+
 ## Setup
 
 1. `cp roles_config.example.json roles_config.json` and fill in real values.
@@ -577,7 +684,7 @@ request was incomplete. Now:
    `registration.verification_method` back to `ROVER`).
 3. Start the process. Without `ROLES_TOKEN` the roles bot is skipped entirely and
    nothing else changes.
-4. `/roles status` reports what is still missing. `/roles reload` re-reads the
+4. `/aria admin status` reports what is still missing. `/aria admin reload` re-reads the
    config without a restart.
 
 Prefer not to run a separate bot? Call `roles.commands.register_commands(tree)`
@@ -589,7 +696,7 @@ every branch server.
 
 ## Still to be supplied
 
-Everything below is a placeholder. `/roles status` prints the live version of
+Everything below is a placeholder. `/aria admin status` prints the live version of
 this list.
 
 - 14 normal rank definitions + Owner/CEO + special ranks (names, order, categories)

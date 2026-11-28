@@ -14,6 +14,8 @@ OPTIONAL = (
     "ROBLOX_OAUTH_CLIENT_SECRET",
     "ROVER_API_KEY",              # only if registration.verification_method is ROVER
     "ROLES_CONFIG_PATH",          # optional override for roles_config.json location
+    "DATA_DIR",                   # where persistent data lives; see storage.py
+    "VERBOSE_LOGS",               # 1 = also print routine activity; see logutil.py
 )
 
 INT_KEYS = ("LOG_CHANNEL_ID", "APPROVAL_CHANNEL_ID")

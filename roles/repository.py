@@ -16,6 +16,7 @@ import asyncio
 from datetime import datetime
 
 import gspread
+from logutil import debug
 
 from roles import columns, layout
 from roles import config as roles_config
@@ -545,7 +546,7 @@ class PersonnelRepository:
         await self.load()
 
         if plan.changed:
-            print(f"[Roles] Layout applied: {plan.summary()}")
+            debug(f"[Roles] Layout applied: {plan.summary()}")
         return plan
 
     async def mark_synced(self, record, sync_status, targets_note=""):
@@ -587,7 +588,9 @@ class PersonnelRepository:
         ]
 
         if targets_note:
-            print(f"[Roles] {updated.label()} sync -> {sync_status.value}: {targets_note}")
+            # Successes are routine; anything else is worth seeing.
+            log = debug if sync_status is SyncStatus.OK else print
+            log(f"[Roles] {updated.label()} sync -> {sync_status.value}: {targets_note}")
 
         return updated
 

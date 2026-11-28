@@ -3,6 +3,7 @@ import json
 import random
 import re
 import time
+from logutil import debug
 from config import config
 
 GEMINI_API_KEY = config.get("GEMINI_API_KEY", "")
@@ -67,14 +68,14 @@ def is_active(channel_id: int) -> bool:
         return False
     if time.monotonic() - last > ACTIVATION_TIMEOUT_SECONDS:
         _active_channels.pop(channel_id, None)
-        print(f"[GC] Channel {channel_id} deactivated (timeout)")
+        debug(f"[GC] Channel {channel_id} deactivated (timeout)")
         return False
     return True
 
 
 def activate(channel_id: int) -> None:
     _active_channels[channel_id] = time.monotonic()
-    print(f"[GC] Channel {channel_id} activated")
+    debug(f"[GC] Channel {channel_id} activated")
 
 
 def is_activation_trigger(content: str) -> bool:
@@ -190,7 +191,7 @@ def deactivation_reply() -> str:
 def deactivate(channel_id: int) -> None:
     _active_channels.pop(channel_id, None)
     _muted_until[channel_id] = time.monotonic() + MUTE_SECONDS
-    print(f"[GC] Channel {channel_id} deactivated (manual), muted for {MUTE_SECONDS}s")
+    debug(f"[GC] Channel {channel_id} deactivated (manual), muted for {MUTE_SECONDS}s")
 
 
 def unmute(channel_id: int) -> None:
@@ -266,7 +267,7 @@ async def should_respond(channel_context: list[dict]) -> bool:
                 text = "".join(p.get("text", "") for p in parts).strip()
                 result = json.loads(text)
                 decision = bool(result.get("respond", False))
-                print(f"[GC] Gate decision: {'YES' if decision else 'NO'}")
+                debug(f"[GC] Gate decision: {'YES' if decision else 'NO'}")
                 return decision
 
     except json.JSONDecodeError as e:

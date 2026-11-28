@@ -189,7 +189,7 @@ class RobloxOAuthVerifier:
         if pending is None:
             return VerificationResult(
                 error="This verification link is invalid, already used, or expired. "
-                      "Run /register again to get a fresh one."
+                      "Run /aria register again to get a fresh one."
             )
 
         if not code:
@@ -261,7 +261,7 @@ class RobloxOAuthVerifier:
                         if resp.status == 400:
                             return {"error": (
                                 "Roblox rejected the authorization code. Codes expire "
-                                "after one minute — run /register and finish promptly."
+                                "after one minute — run /aria register and finish promptly."
                             )}
                         if resp.status in (401, 403):
                             return {"error": (

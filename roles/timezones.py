@@ -86,6 +86,11 @@ def _parse_minutes(raw):
     return total
 
 
+def offset_minutes(identifier):
+    """Minutes east of UTC for a stored or typed offset, or None if unusable."""
+    return _parse_minutes(identifier)
+
+
 def is_valid(identifier):
     """True if `identifier` is a usable UTC offset in any accepted spelling."""
     return _parse_minutes(identifier) is not None

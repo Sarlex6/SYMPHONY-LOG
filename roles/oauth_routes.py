@@ -78,7 +78,7 @@ async def handle_callback(request):
         return _render(
             "Verification cancelled",
             "<p>Roblox did not authorize the request. Nothing was changed.</p>"
-            "<p>Run <code>/register</code> again if you want to retry.</p>",
+            "<p>Run <code>/aria register</code> again if you want to retry.</p>",
             ok=False, status=400,
         )
 
@@ -88,7 +88,7 @@ async def handle_callback(request):
     if not state or not code:
         return _render(
             "Invalid request",
-            "<p>This link is missing information. Run <code>/register</code> "
+            "<p>This link is missing information. Run <code>/aria register</code> "
             "again to get a fresh one.</p>",
             ok=False, status=400,
         )
@@ -100,7 +100,7 @@ async def handle_callback(request):
         return _render(
             "Something went wrong",
             "<p>The verification could not be completed. Please try "
-            "<code>/register</code> again.</p>",
+            "<code>/aria register</code> again.</p>",
             ok=False, status=500,
         )
 

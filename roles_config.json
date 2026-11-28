@@ -782,6 +782,8 @@
     "_comment": "main_guild_id is the designated server where /register is used.",
     "main_guild_id": 1246219094521548810,
     "log_channel_id": 1377015313631019130,
+    "_audit_channel_comment": "Who-did-what record: rank/branch/grant changes, admin commands, events, hand edits on the sheet. null turns it off.",
+    "audit_channel_id": 1403592971198140427,
     "extra_managed_role_ids": [],
     "member_edit_delay": 0.35
   },
@@ -942,8 +944,29 @@
           { "allowed_categories": ["HIGH-RANK"] }
         ],
         "note": "who may inspect sync queue / dead letters."
-      }
+      },
+      "CREATE_EVENT": {
+        "grants": [
+          { "allowed_relations": ["SELF"], "min_rank_order": 7 }
+        ],
+        "note": "rank order 7 and up may announce events (/aria event create) and cancel them."
+      },
+      "_GRANT_ROLE_comment": "GRANT_ROLE (/aria grant add|remove) uses the SET_RANK rule above until it is given a rule of its own here."
     }
+  },
+
+  "_events_README": [
+    "/aria event create posts an announcement in channel_id and pings the chosen roles",
+    "(default_ping_role_ids when none are picked). With the reminder on, the roles are",
+    "pinged again reminder_minutes before the start. Events are kept in events.json in",
+    "the data directory, so a restart does not lose a pending reminder."
+  ],
+  "events": {
+    "channel_id": 1246294399340642377,
+    "default_ping_role_ids": [1360741001781575931],
+    "reminder_minutes": 15,
+    "max_days_ahead": 365,
+    "keep_days": 7
   },
 
   "sync": {

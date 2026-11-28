@@ -14,24 +14,23 @@ runs, the job re-reads the record from the repository snapshot; if the snapshot
 has a higher revision the job is dropped, because a newer job already covers it.
 That is what stops an old queued state from overwriting a newer one.
 
-Dead-lettered jobs persist to data/roles_sync_failures.json, following the
-project's existing JSON-in-data/ convention.
+Dead-lettered jobs persist to roles_sync_failures.json in the data directory
+(see storage.py).
 """
 
 import asyncio
-import json
-import os
 from datetime import datetime
 
+import storage
+from logutil import debug
 from roles import config as roles_config
 from roles.models import SyncStatus, UserRecord
 
-DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data")
-FAILURES_FILE = os.path.join(DATA_DIR, "roles_sync_failures.json")
+FAILURES_FILE = "roles_sync_failures.json"
 #: Removal jobs are persisted the moment they are created. The sheet row is
 #: already gone, so a restart before the strip completes would otherwise lose
 #: the revocation entirely — the next poll has nothing left to diff against.
-REMOVALS_FILE = os.path.join(DATA_DIR, "roles_pending_removals.json")
+REMOVALS_FILE = "roles_pending_removals.json"
 
 
 class SyncJob:
@@ -218,7 +217,7 @@ class SyncQueue:
             return self._worker_task
         loop = loop or asyncio.get_event_loop()
         self._worker_task = loop.create_task(self._worker())
-        print("[Roles:Sync] Worker started.")
+        debug("[Roles:Sync] Worker started.")
         return self._worker_task
 
     def stop(self):
@@ -410,23 +409,15 @@ class SyncQueue:
 
     def _save_removals(self):
         try:
-            os.makedirs(DATA_DIR, exist_ok=True)
-            with open(REMOVALS_FILE, "w", encoding="utf-8") as handle:
-                json.dump(list(self._pending_removals.values()), handle,
-                          indent=2, default=str)
-        except IOError as exc:
+            storage.write_json(REMOVALS_FILE, list(self._pending_removals.values()), indent=2)
+        except OSError as exc:
             print(f"[Roles:Sync] Could not persist pending removals: {exc}")
 
     def load_removals(self):
         """Re-queue revocations that were still pending at shutdown."""
-        if not os.path.exists(REMOVALS_FILE):
-            return
-
-        try:
-            with open(REMOVALS_FILE, "r", encoding="utf-8") as handle:
-                entries = json.load(handle)
-        except (IOError, json.JSONDecodeError) as exc:
-            print(f"[Roles:Sync] Could not load pending removals: {exc}")
+        entries = storage.read_json(REMOVALS_FILE, default=[])
+        if not isinstance(entries, list):
+            print("[Roles:Sync] Pending removals file is not a list; ignoring it.")
             return
 
         replayed = 0
@@ -449,23 +440,16 @@ class SyncQueue:
 
     def _save_failures(self):
         try:
-            os.makedirs(DATA_DIR, exist_ok=True)
-            with open(FAILURES_FILE, "w", encoding="utf-8") as handle:
-                json.dump(self._dead_letters, handle, indent=2, default=str)
-        except IOError as exc:
+            storage.write_json(FAILURES_FILE, self._dead_letters, indent=2)
+        except OSError as exc:
             print(f"[Roles:Sync] Could not persist failures: {exc}")
 
     def load_failures(self):
-        if not os.path.exists(FAILURES_FILE):
-            return
-        try:
-            with open(FAILURES_FILE, "r", encoding="utf-8") as handle:
-                self._dead_letters = json.load(handle)
-            if self._dead_letters:
-                print(f"[Roles:Sync] Loaded {len(self._dead_letters)} unresolved "
-                      f"sync failure(s) from disk.")
-        except (IOError, json.JSONDecodeError) as exc:
-            print(f"[Roles:Sync] Could not load failures: {exc}")
+        loaded = storage.read_json(FAILURES_FILE, default=[])
+        self._dead_letters = loaded if isinstance(loaded, list) else []
+        if self._dead_letters:
+            print(f"[Roles:Sync] Loaded {len(self._dead_letters)} unresolved "
+                  f"sync failure(s) from disk.")
 
     # ── Status ──
 
