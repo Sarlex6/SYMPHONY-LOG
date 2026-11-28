@@ -301,9 +301,9 @@ async def generate_profile(user_id, user_name, messages):
     try:
         async with aiohttp.ClientSession() as session:
             async with session.post(
-                f"{PROFILE_API_URL}?key={GEMINI_API_KEY}",
+                PROFILE_API_URL,
                 json=payload,
-                headers={"Content-Type": "application/json"},
+                headers={"Content-Type": "application/json", "x-goog-api-key": GEMINI_API_KEY},
                 timeout=aiohttp.ClientTimeout(total=15),
             ) as resp:
                 if resp.status == 200:

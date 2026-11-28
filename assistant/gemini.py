@@ -10,14 +10,31 @@ FALLBACK_MODEL = "gemini-2.5-flash-lite"
 API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
 
 
-def _build_payload(system_instruction, contents, model):
-    gen_config = {
-        "temperature": 0.8,
-        "maxOutputTokens": 1024,
-        "topP": 0.95,
-    }
-    if "gemini-3" in model:
-        gen_config["thinkingConfig"] = {"thinkingLevel": "MINIMAL"}
+# Google's Gemini 3.x guidance: leave sampling at the model defaults and remove
+# these from requests entirely. Overriding them (especially lowering
+# temperature) can degrade output on 3.x. They are still sent to 2.5 models.
+_SAMPLING_KEYS = ("temperature", "topP", "topK")
+
+
+def _is_gemini3(model):
+    return model.startswith("gemini-3")
+
+
+def _build_payload(system_instruction, contents, model, overrides=None):
+    gen_config = {"maxOutputTokens": 1024}
+    if _is_gemini3(model):
+        # thinkingLevel replaces thinkingBudget on 3.x; values are lowercase.
+        # "minimal" is the near-off level (and the default on 3.x Flash-Lite).
+        # Note maxOutputTokens counts thought tokens on thinking models.
+        gen_config["thinkingConfig"] = {"thinkingLevel": "minimal"}
+    else:
+        gen_config.update({"temperature": 0.8, "topP": 0.95})
+
+    if overrides:
+        gen_config.update(overrides)
+    if _is_gemini3(model):
+        for key in _SAMPLING_KEYS:
+            gen_config.pop(key, None)
 
     return {
         "system_instruction": {"parts": [{"text": system_instruction}]},
@@ -38,9 +55,9 @@ async def _call_model(session, model, payload):
     for attempt in range(3):
         try:
             async with session.post(
-                f"{api_url}?key={GEMINI_API_KEY}",
+                api_url,
                 json=payload,
-                headers={"Content-Type": "application/json"},
+                headers={"Content-Type": "application/json", "x-goog-api-key": GEMINI_API_KEY},
                 timeout=aiohttp.ClientTimeout(total=30),
             ) as resp:
                 if resp.status == 200:
@@ -54,11 +71,14 @@ async def _call_model(session, model, payload):
                         return True, "No response generated. Even I need a moment to think sometimes."
 
                     parts = candidates[0].get("content", {}).get("parts", [])
-                    text = ""
-                    for part in parts:
-                        if "text" in part:
-                            text = part["text"]
-                    if not text:
+                    # Join every answer part (a reply can be split across
+                    # several) and skip thought-summary parts.
+                    text = "".join(
+                        part.get("text", "") for part in parts if not part.get("thought")
+                    )
+                    if not text.strip():
+                        if candidates[0].get("finishReason") == "MAX_TOKENS":
+                            print(f"[Gemini] Hit maxOutputTokens with no answer text on {model}")
                         return True, "Empty response. Unusual. I will recalibrate."
                     return True, text.strip()
 
@@ -234,9 +254,7 @@ async def _generate_once(system_instruction, user_text, generation_overrides=Non
     try:
         async with aiohttp.ClientSession() as session:
             for model in [PRIMARY_MODEL, FALLBACK_MODEL]:
-                payload = _build_payload(system_instruction, contents, model)
-                if generation_overrides:
-                    payload["generationConfig"].update(generation_overrides)
+                payload = _build_payload(system_instruction, contents, model, generation_overrides)
                 success, response = await _call_model(session, model, payload)
                 if success:
                     return response
@@ -247,7 +265,11 @@ async def _generate_once(system_instruction, user_text, generation_overrides=Non
 
 
 async def generate_json(system_instruction, user_text):
-    """Structured JSON response. Returns the raw JSON string, or None on failure."""
+    """Structured JSON response. Returns the raw JSON string, or None on failure.
+
+    temperature only applies to the 2.5 fallback; _build_payload strips it for
+    3.x, where responseMimeType keeps the output well-formed.
+    """
     return await _generate_once(system_instruction, user_text, {
         "temperature": 0.1,
         "maxOutputTokens": 512,

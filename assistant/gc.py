@@ -248,9 +248,9 @@ async def should_respond(channel_context: list[dict]) -> bool:
     try:
         async with aiohttp.ClientSession() as session:
             async with session.post(
-                f"{api_url}?key={GEMINI_API_KEY}",
+                api_url,
                 json=payload,
-                headers={"Content-Type": "application/json"},
+                headers={"Content-Type": "application/json", "x-goog-api-key": GEMINI_API_KEY},
                 timeout=aiohttp.ClientTimeout(total=8),
             ) as resp:
                 if resp.status != 200:
