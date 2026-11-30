@@ -763,7 +763,8 @@ class RoleManagerService:
 
         A grantable role is a modifier, not a rank: column F, the category and
         the member's standing in the permission system are untouched. Gated by
-        GRANT_ROLE, which uses the SET_RANK rule until it is given one of its own.
+        GRANT_ROLE (which uses the SET_RANK rule until it is given one of its
+        own), then by the grantable role's tags — see check_grantable.
         """
         cfg = roles_config.current()
 
@@ -791,6 +792,19 @@ class RoleManagerService:
                 )
         else:
             key, display = grantable.key, grantable.display
+
+        # Being allowed to use /grant on this member is not being allowed to
+        # hand out every grantable role: grants can be limited by tag.
+        scope = permissions.check_grantable(
+            self.actor_record(context), target, key,
+            grantable.tags if grantable else (), cfg,
+            actor_discord_id=context.actor_discord_id,
+        )
+        if not scope.allowed:
+            debug(f"{context.log_prefix()} AUTHZ DENY {Permission.GRANT_ROLE} "
+                  f"actor={context.actor_discord_id} grantable={key} :: {scope.reason}")
+            self._audit_denial(context, Permission.GRANT_ROLE, scope.reason, target=target)
+            return ActionResult.denied(scope.reason, permission=Permission.GRANT_ROLE)
 
         name = target.username or target.discord_id
 

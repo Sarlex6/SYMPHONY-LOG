@@ -160,6 +160,15 @@ each is a one-line change if you want it different.
    the rank handed out and the target's current rank. When several grants
    match, the highest cap wins, and a grant without one means "own rank".
 
+   **`GRANT_ROLE` is scoped by tag.** Grantable roles carry optional `tags`
+   (e.g. `MEDAL`). A `GRANT_ROLE` grant with `grantable_tags` only covers roles
+   carrying one of those tags; `permissions.check_grantable()` enforces it after
+   the usual rule check. An untagged role is only covered by grants without
+   `grantable_tags`, so a newly added role stays restricted until it is tagged.
+   Any grant can also require the actor to hold a grantable role
+   (`actor_holds_grantable`), which is how `ACCOLADE_OFFICER` holders get
+   access to medals.
+
 5. **Rank is authoritative over category.** Column C is a rendering of the rank's
    configured category, so a rank change relocates the person automatically.
    Whether someone is out of place is judged by their **row position**, never by

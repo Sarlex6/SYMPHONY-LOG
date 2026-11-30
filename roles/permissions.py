@@ -279,7 +279,56 @@ def _grant_matches(grant, actor_record, relation, cfg):
         if _category_of(actor_record, cfg) not in grant.allowed_categories:
             return False
 
+    if grant.actor_holds_grantable:
+        held = set(getattr(actor_record, "grants", ()) or ())
+        if not held & set(grant.actor_holds_grantable):
+            return False
+
     return True
+
+
+def check_grantable(actor_record, target_record, grantable_key, tags, cfg=None,
+                    actor_discord_id=None):
+    """Decide whether the actor may give or revoke THIS grantable role.
+
+    `check(GRANT_ROLE, ...)` only says the actor may use /grant on the target
+    through at least one grant. A grant can be limited to grantable roles
+    carrying certain tags (`grantable_tags`), so this checks that one of the
+    grants the actor actually matches covers this particular role. A grant
+    without tags covers everything; an untagged role is only covered by such a
+    grant — so a newly added grantable is restricted until it is tagged.
+    """
+    cfg = cfg or roles_config.current()
+
+    effective_id = actor_discord_id or (actor_record.discord_id if actor_record else None)
+    if effective_id and effective_id in cfg.permissions.bootstrap_discord_ids:
+        return PermissionDecision.allow(Permission.GRANT_ROLE, reason="Bootstrap administrator.")
+
+    if actor_record is None:
+        return PermissionDecision.deny(
+            Permission.GRANT_ROLE,
+            "You have no PERSONNEL record. Use /aria register in the main server first.",
+            Relation.UNRANKED,
+        )
+
+    rule = cfg.permissions.rule_for(Permission.GRANT_ROLE)
+    relation = relation_of(actor_record, target_record, cfg)
+    tags = set(tags or ())
+
+    for grant in rule.grants:
+        if not grant.is_configured() or not _grant_matches(grant, actor_record, relation, cfg):
+            continue
+        if not grant.grantable_tags or tags & set(grant.grantable_tags):
+            return PermissionDecision.allow(Permission.GRANT_ROLE, relation)
+
+    grantable = cfg.grantable(grantable_key)
+    name = grantable.display if grantable else grantable_key
+    return PermissionDecision.deny(
+        Permission.GRANT_ROLE,
+        f"You are not authorized to give or revoke **{name}**. "
+        f"Allowed: {rule.describe()}.",
+        relation,
+    )
 
 
 def _category_of(record, cfg):

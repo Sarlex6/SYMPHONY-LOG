@@ -179,9 +179,9 @@ class GrantableRoleDef:
     place on the sheet or their standing in the permission system. It only
     adjusts which Discord roles they carry in ONE server.
 
-    Granted and revoked with /grant by anyone who may use SET_RANK on the
-    member, and stored on the member's record, so it survives rank and branch
-    changes until it is revoked.
+    Granted and revoked with /grant as the GRANT_ROLE rule allows (which may
+    limit some grants to roles with certain `tags`), and stored on the
+    member's record, so it survives rank and branch changes until it is revoked.
     """
 
     #: Stable internal key. Stored in the record's technical GRANTS column.
@@ -202,6 +202,10 @@ class GrantableRoleDef:
     #: Only ever subtracts from the foundational roles — a role the member holds
     #: for an unrelated, unmanaged reason is not touched.
     remove_discord_role_ids: list = field(default_factory=list)
+    #: Free-form UPPERCASE labels (e.g. MEDAL). GRANT_ROLE grants can be limited
+    #: to grantables carrying one of their `grantable_tags`; an untagged
+    #: grantable is only covered by grants with no tag restriction.
+    tags: list = field(default_factory=list)
     extra: dict = field(default_factory=dict)
 
 # ── Discord server configuration ─────────────────────────────────────────────
@@ -332,6 +336,12 @@ class PermissionGrant:
     #: at or below it. When several grants match, the highest cap wins, and a
     #: matching grant without a cap means "up to your own rank".
     max_assignable_rank_order: "int | None" = None
+    #: Optional: the actor must currently hold at least one of these grantable
+    #: role keys (e.g. ACCOLADE_OFFICER).
+    actor_holds_grantable: list = field(default_factory=list)
+    #: GRANT_ROLE only. Optional: this grant only covers grantable roles tagged
+    #: with one of these. Empty = every grantable role, tagged or not.
+    grantable_tags: list = field(default_factory=list)
     #: Human-readable label, used in denial messages.
     note: str = ""
 
@@ -356,10 +366,14 @@ class PermissionGrant:
             )
         if self.min_rank_order is not None:
             conditions.append(f"your rank order is at least {self.min_rank_order}")
+        if self.actor_holds_grantable:
+            conditions.append("you hold " + " or ".join(self.actor_holds_grantable))
 
         text = f"{targets}, if {' and '.join(conditions)}" if conditions else targets
         if self.max_assignable_rank_order is not None:
             text += f" (ranks up to order {self.max_assignable_rank_order} only)"
+        if self.grantable_tags:
+            text += f" ({' or '.join(self.grantable_tags)} grantable roles only)"
         return text
 
 
@@ -984,6 +998,20 @@ def _as_int(value):
         return None
 
 
+def _upper_list(raw):
+    """"medal" or ["medal", "x"] -> ["MEDAL", "X"]. Blanks dropped, order kept."""
+    if raw is None:
+        return []
+    if not isinstance(raw, (list, tuple)):
+        raw = [raw]
+    out = []
+    for item in raw:
+        item = str(item).strip().upper()
+        if item and item not in out:
+            out.append(item)
+    return out
+
+
 def _int_list(raw):
     """[123, null, 456] -> [123, 456]. Placeholders are dropped, not zeroed."""
     return [i for i in (_as_int(x) for x in (raw or [])) if i is not None]
@@ -1128,6 +1156,7 @@ def _build_grantable(key, raw, branches):
         guilds=guilds,
         add_discord_role_ids=added,
         remove_discord_role_ids=removed,
+        tags=_upper_list(raw.get("tags")),
         extra=raw.get("extra", {}) or {},
     )
 
@@ -1154,6 +1183,8 @@ def _build_grant(raw):
         allowed_relations=relations,
         min_rank_order=min_rank_order,
         max_assignable_rank_order=max_assignable,
+        actor_holds_grantable=_upper_list(raw.get("actor_holds_grantable")),
+        grantable_tags=_upper_list(raw.get("grantable_tags")),
         allowed_categories=[
             c for c in (Category.parse(x) for x in raw.get("allowed_categories", [])) if c
         ],

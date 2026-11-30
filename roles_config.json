@@ -638,9 +638,9 @@
   "_grantable_roles_README": [
     "Role modifiers a member can hold ON TOP of their rank. Not ranks: holding one never",
     "changes column F, the member's category or their standing in the permission system.",
-    "Given and revoked with /grant add and /grant remove by anyone who may use SET_RANK on",
-    "the member. Stored on the member's record (hidden technical column Y), so they survive",
-    "rank and branch changes until revoked.",
+    "Given and revoked with /grant add and /grant remove, as allowed by the GRANT_ROLE rule",
+    "under permissions. Stored on the member's record (hidden technical column Y), so they",
+    "survive rank and branch changes until revoked.",
     "",
     "key                      stable internal id, UPPERCASE. Must start with a letter; letters,",
     "                         digits, spaces and _ & . / - only (no commas).",
@@ -654,6 +654,9 @@
     "remove_discord_role_ids  roles the rank, branch or general roles would otherwise give in",
     "                         that server, which this modifier cancels. Only subtracts from",
     "                         those roles: listing a role nothing grants has no effect.",
+    "tags                     optional labels, e.g. [\"MEDAL\"]. GRANT_ROLE grants with",
+    "                         grantable_tags only cover roles carrying a matching tag, so",
+    "                         a new role left untagged is grantable by the CEO only.",
     "",
     "If one held grantable role adds a role that another one removes, the add wins.",
     "",
@@ -674,66 +677,77 @@
     },
     "PHYSICAL_FITNESS" : {
       "display": "PHYSICAL FITNESS",
+      "tags": ["MEDAL"],
       "guild" : ["MAIN"],
       "add_discord_role_ids": [1560753224024064082],
       "remove_discord_role_ids": []
     },
     "SERVICE_LONGETIVITY" : {
       "display": "SERVICE LONGETIVITY",
+      "tags": ["MEDAL"],
       "guild" : ["MAIN"],
       "add_discord_role_ids": [1559041467182223490],
       "remove_discord_role_ids": []
     },
     "HERO_OF_THE_WEAKENED" : {
       "display": "HERO OF THE WEAKENED",
+      "tags": ["MEDAL"],
       "guild" : ["MAIN"],
       "add_discord_role_ids": [1559041269613862932],
       "remove_discord_role_ids": []
     },
     "WAR_ON_MOLD" : {
       "display": "WAR ON MOLD",
+      "tags": ["MEDAL"],
       "guild" : ["MAIN"],
       "add_discord_role_ids": [1559040987160911983],
       "remove_discord_role_ids": []
     },
     "PATH_TOWARDS_PROGRESS" : {
       "display": "PATH TOWARDS PROGRESS",
+      "tags": ["MEDAL"],
       "guild" : ["MAIN"],
       "add_discord_role_ids": [1559040815173607464],
       "remove_discord_role_ids": []
     },
     "SILVER_GLOVE" : {
       "display": "SILVER GLOVE",
+      "tags": ["MEDAL"],
       "guild" : ["MAIN"],
       "add_discord_role_ids": [1559040713541427300],
       "remove_discord_role_ids": []
     },
     "SILVEVR_BULLET" : {
       "display": "SILVER BULLET",
+      "tags": ["MEDAL"],
       "guild" : ["MAIN"],
       "add_discord_role_ids": [1559040535618912306],
       "remove_discord_role_ids": []
     },
     "SILVER_SWORD" : {
       "display": "SILVER SWORD",
+      "tags": ["MEDAL"],
       "guild" : ["MAIN"],
       "add_discord_role_ids": [1559040218399506533],
       "remove_discord_role_ids": []
     },
     "ROD_OF_ASCLEPIUS" : {
       "display": "ROD OF ASCLEPIUS",
+      "tags": ["MEDAL"],
       "guild" : ["MAIN"],
       "add_discord_role_ids": [1559040028041158736],
       "remove_discord_role_ids": []
     },
     "LOTUS_PETAL" : {
       "display": "LOTUS PETAL",
+      "tags": ["MEDAL"],
       "guild" : ["MAIN"],
       "add_discord_role_ids": [1559039812021780480],
       "remove_discord_role_ids": []
     },
     "LOTUS_FLOWER" : {
       "display": "LOTUS FLOWER",
+      "tags": ["MEDAL"],
       "guild" : ["MAIN"],
       "add_discord_role_ids": [1559039309980631061],
       "remove_discord_role_ids": []
@@ -840,6 +854,12 @@
     "                    must be at or below it. If several grants match, the highest cap",
     "                    wins; a matching grant with no cap means 'up to your own rank'.",
     "                    Nobody can ever assign a rank above their own, cap or not.",
+    "actor_holds_grantable  optional: the acting user must hold one of these grantable",
+    "                    role keys, e.g. [\"ACCOLADE_OFFICER\"].",
+    "grantable_tags      GRANT_ROLE only. The grant covers only grantable roles carrying",
+    "                    one of these tags (see grantable_roles.tags). Without it, the grant",
+    "                    covers every grantable role. An untagged grantable role is only",
+    "                    covered by grants without grantable_tags.",
     "",
     "So { allowed_relations: [SELF], allowed_categories: [HIGH-RANK] } means",
     "'only a HIGH-RANK, and only on themselves' — NOT 'anyone on themselves'.",
@@ -889,16 +909,14 @@
         "note": "confirm whether high ranks should be able to set another user's timezone at all."
       },
       "SET_RANK": {
-        "min_rank_order": null,
         "grants": [
           { "allowed_relations": ["LOWER"], "min_rank_order": 7, "max_assignable_rank_order": 6 },
           { "allowed_relations": ["LOWER"], "min_rank_order": 14, "max_assignable_rank_order": 13 },
           { "allowed_relations": ["LOWER", "SELF"], "min_rank_order": 15 }
         ],
-        "note": "7-10 manage ranks up to 6, 11-13 up to 10, 14+ up to their own rank."
+        "note": "7-13 manage ranks up to 6, 14 up to 13, 15 up to their own rank."
       },
       "SET_BRANCH": {
-        "min_rank_order": null,
         "grants": [
           { "allowed_relations": ["LOWER"], "allowed_categories": ["HIGH-RANK"] },
           { "allowed_relations": ["SELF"], "allowed_categories": ["HIGH-RANK"] }
@@ -931,23 +949,20 @@
         "note": "Executive Team and higher may switch branch-line Roblox roles on or off for everyone."
       },
       "FORCE_SYNC": {
-        "min_rank_order": 12,
         "grants": [
-          { "allowed_categories": ["HIGH-RANK"] }
+          { "allowed_relations": ["SELF"], "min_rank_order": 14 }
         ],
         "note": "who may force a re-synchronization."
       },
       "RESTRUCTURE_SHEET": {
-        "min_rank_order": 12,
         "grants": [
-          { "allowed_categories": ["HIGH-RANK"] }
+          { "allowed_relations": ["SELF"], "min_rank_order": 14 }
         ],
         "note": "who may trigger a full sheet re-layout."
       },
       "ADMIN_INSPECT": {
-        "min_rank_order": 11,
         "grants": [
-          { "allowed_categories": ["HIGH-RANK"] }
+          { "allowed_relations": ["SELF"], "min_rank_order": 14 }
         ],
         "note": "who may inspect sync queue / dead letters."
       },
@@ -957,7 +972,13 @@
         ],
         "note": "rank order 7 and up may announce events (/aria event create) and cancel them."
       },
-      "_GRANT_ROLE_comment": "GRANT_ROLE (/aria grant add|remove) uses the SET_RANK rule above until it is given a rule of its own here."
+      "GRANT_ROLE": {
+        "grants": [
+          { "allowed_relations": ["SELF", "LOWER", "EQUAL"], "min_rank_order": 15 },
+          { "allowed_relations": ["LOWER", "EQUAL", "HIGHER"], "actor_holds_grantable": ["ACCOLADE_OFFICER"], "grantable_tags": ["MEDAL"] }
+        ],
+        "note": "/aria grant add|remove. CEO: every grantable role. ACCOLADE_OFFICER holders: MEDAL-tagged ones only, on anyone but themselves. Untagged (and new) grantable roles are CEO-only."
+      }
     }
   },
 
