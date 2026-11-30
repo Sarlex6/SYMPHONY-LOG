@@ -327,6 +327,11 @@ class PermissionGrant:
     min_rank_order: "int | None" = None
     #: Optional restriction: actor's category must be one of these.
     allowed_categories: list = field(default_factory=list)
+    #: SET_RANK only. Optional cap on the ranks an actor authorized by THIS grant
+    #: may manage: both the rank handed out and the target's current rank must be
+    #: at or below it. When several grants match, the highest cap wins, and a
+    #: matching grant without a cap means "up to your own rank".
+    max_assignable_rank_order: "int | None" = None
     #: Human-readable label, used in denial messages.
     note: str = ""
 
@@ -352,9 +357,10 @@ class PermissionGrant:
         if self.min_rank_order is not None:
             conditions.append(f"your rank order is at least {self.min_rank_order}")
 
-        if conditions:
-            return f"{targets}, if {' and '.join(conditions)}"
-        return targets
+        text = f"{targets}, if {' and '.join(conditions)}" if conditions else targets
+        if self.max_assignable_rank_order is not None:
+            text += f" (ranks up to order {self.max_assignable_rank_order} only)"
+        return text
 
 
 @dataclass
@@ -1137,9 +1143,17 @@ def _build_grant(raw):
               f"{raw.get('min_rank_order')!r} is not a number.")
         relations = []
 
+    # Same for the cap: an unreadable cap must not become "no cap".
+    max_assignable = _as_int(raw.get("max_assignable_rank_order"))
+    if raw.get("max_assignable_rank_order") is not None and max_assignable is None:
+        print(f"[Roles] Permission grant ignored: max_assignable_rank_order "
+              f"{raw.get('max_assignable_rank_order')!r} is not a number.")
+        relations = []
+
     return PermissionGrant(
         allowed_relations=relations,
         min_rank_order=min_rank_order,
+        max_assignable_rank_order=max_assignable,
         allowed_categories=[
             c for c in (Category.parse(x) for x in raw.get("allowed_categories", [])) if c
         ],

@@ -835,6 +835,11 @@
     "                    the TARGET user to the ACTING user, compared by rank 'order'.",
     "min_rank_order      optional floor on the acting user's rank order",
     "allowed_categories  optional restriction on the acting user's CATEGORY",
+    "max_assignable_rank_order  SET_RANK only. Caps the ranks an actor authorized by this",
+    "                    grant may manage: the rank given AND the target's current rank",
+    "                    must be at or below it. If several grants match, the highest cap",
+    "                    wins; a matching grant with no cap means 'up to your own rank'.",
+    "                    Nobody can ever assign a rank above their own, cap or not.",
     "",
     "So { allowed_relations: [SELF], allowed_categories: [HIGH-RANK] } means",
     "'only a HIGH-RANK, and only on themselves' — NOT 'anyone on themselves'.",
@@ -886,10 +891,11 @@
       "SET_RANK": {
         "min_rank_order": null,
         "grants": [
-          { "allowed_relations": ["LOWER"], "min_rank_order": 7 },
-          { "allowed_relations": ["SELF"], "min_rank_order": 14 }
+          { "allowed_relations": ["LOWER"], "min_rank_order": 7, "max_assignable_rank_order": 6 },
+          { "allowed_relations": ["LOWER"], "min_rank_order": 11, "max_assignable_rank_order": 10 },
+          { "allowed_relations": ["LOWER", "SELF"], "min_rank_order": 14 }
         ],
-        "note": "high ranks only. Supply allowed_relations (likely LOWER) and a min_rank_order."
+        "note": "7-10 manage ranks up to 6, 11-13 up to 10, 14+ up to their own rank."
       },
       "SET_BRANCH": {
         "min_rank_order": null,

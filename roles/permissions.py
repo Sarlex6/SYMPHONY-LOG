@@ -151,14 +151,25 @@ def check(permission, actor_record, target_record=None, cfg=None, actor_discord_
     )
 
 
-def check_assignable_rank(actor_record, rank, cfg=None, actor_discord_id=None):
+def check_assignable_rank(actor_record, rank, cfg=None, actor_discord_id=None,
+                          target_record=None):
     """Decide whether the actor may hand out `rank` at all.
 
     `check(SET_RANK, ...)` only looks at who the target is NOW. On its own that
     lets anyone who may re-rank a junior member lift them to any rank in the
-    configuration, including above themselves. This is the other half: nobody
-    assigns a rank senior to their own. Their own rank is the ceiling, and it is
-    included — a rank can be handed to a peer-to-be, never to a superior-to-be.
+    configuration, including above themselves. This is the other half, in two
+    layers:
+
+      1. Nobody assigns a rank senior to their own. Their own rank is the
+         ceiling, and it is included — a rank can be handed to a peer-to-be,
+         never to a superior-to-be.
+      2. A SET_RANK grant may carry `max_assignable_rank_order`, a tighter cap
+         for actors authorized through that grant. The cap is the highest one
+         among the grants the actor matches for this target (a matching grant
+         without a cap counts as "own rank"), so a more senior grant lifts the
+         limit of a junior one. Both the rank handed out AND the target's
+         current rank must be within it: a cap of 6 means "manages ranks up to
+         6", not "may demote anyone below you as long as it is to 6 or less".
 
     Bootstrap administrators are exempt for the same reason they are exempt from
     check(): they have to be able to seed the first ranks.
@@ -188,7 +199,69 @@ def check_assignable_rank(actor_record, rank, cfg=None, actor_discord_id=None):
             f"ranks up to and including your own.",
         )
 
+    limit = assignable_rank_limit(actor_record, target_record, cfg)
+    if limit is None:
+        # No SET_RANK grant matches this actor/target pair. check() should have
+        # refused already; refuse here too rather than assume.
+        return PermissionDecision.deny(
+            Permission.SET_RANK,
+            "None of your SET_RANK grants covers this member, so you cannot "
+            "assign them a rank.",
+        )
+
+    if rank.order > limit:
+        return PermissionDecision.deny(
+            Permission.SET_RANK,
+            f"You cannot assign **{rank.display}** (order {rank.order}): your rank "
+            f"lets you assign ranks up to order {_describe_order(limit, cfg)} only.",
+        )
+
+    target_order = rank_order(target_record, cfg)
+    if target_order is not None and target_order > limit:
+        current = cfg.rank(target_record.rank_key)
+        return PermissionDecision.deny(
+            Permission.SET_RANK,
+            f"You cannot change the rank of {target_record.label()}: they hold "
+            f"**{current.display if current else target_record.rank_key}** "
+            f"(order {target_order}), and your rank lets you manage ranks up to "
+            f"order {_describe_order(limit, cfg)} only.",
+        )
+
     return PermissionDecision.allow(Permission.SET_RANK)
+
+
+def assignable_rank_limit(actor_record, target_record, cfg=None):
+    """Highest rank order the actor may manage on this target, or None if no
+    SET_RANK grant matches.
+
+    Each matching grant contributes its `max_assignable_rank_order`, or the
+    actor's own order when it has none; the most generous wins. Never above the
+    actor's own order.
+    """
+    cfg = cfg or roles_config.current()
+    actor_order = rank_order(actor_record, cfg)
+    if actor_order is None:
+        return None
+
+    rule = cfg.permissions.rule_for(Permission.SET_RANK)
+    relation = relation_of(actor_record, target_record, cfg)
+
+    limits = []
+    for grant in rule.grants:
+        if not grant.is_configured() or not _grant_matches(grant, actor_record, relation, cfg):
+            continue
+        cap = grant.max_assignable_rank_order
+        limits.append(actor_order if cap is None else min(cap, actor_order))
+
+    return max(limits) if limits else None
+
+
+def _describe_order(order, cfg):
+    """'6 (SENIOR SPECIALIST)' — the normal rank at that order, if there is one."""
+    for rank in cfg.ranks.values():
+        if rank.order == order and not getattr(rank, "special", False):
+            return f"{order} ({rank.display})"
+    return str(order)
 
 
 def _grant_matches(grant, actor_record, relation, cfg):

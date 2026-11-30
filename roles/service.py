@@ -458,6 +458,7 @@ class RoleManagerService:
         ceiling = permissions.check_assignable_rank(
             self.actor_record(context), rank, cfg,
             actor_discord_id=context.actor_discord_id,
+            target_record=target,
         )
         if not ceiling.allowed:
             debug(f"{context.log_prefix()} AUTHZ DENY {Permission.SET_RANK} "

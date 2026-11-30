@@ -155,6 +155,11 @@ each is a one-line change if you want it different.
    Compared by `order`, special ranks included. Bootstrap administrators are
    exempt, since they have to seed the first ranks.
 
+   A `SET_RANK` grant can tighten that with `max_assignable_rank_order`: an
+   actor authorized only through that grant manages ranks up to the cap — both
+   the rank handed out and the target's current rank. When several grants
+   match, the highest cap wins, and a grant without one means "own rank".
+
 5. **Rank is authoritative over category.** Column C is a rendering of the rank's
    configured category, so a rank change relocates the person automatically.
    Whether someone is out of place is judged by their **row position**, never by
