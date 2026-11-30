@@ -892,8 +892,8 @@
         "min_rank_order": null,
         "grants": [
           { "allowed_relations": ["LOWER"], "min_rank_order": 7, "max_assignable_rank_order": 6 },
-          { "allowed_relations": ["LOWER"], "min_rank_order": 11, "max_assignable_rank_order": 10 },
-          { "allowed_relations": ["LOWER", "SELF"], "min_rank_order": 14 }
+          { "allowed_relations": ["LOWER"], "min_rank_order": 14, "max_assignable_rank_order": 13 },
+          { "allowed_relations": ["LOWER", "SELF"], "min_rank_order": 15 }
         ],
         "note": "7-10 manage ranks up to 6, 11-13 up to 10, 14+ up to their own rank."
       },
