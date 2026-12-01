@@ -797,7 +797,7 @@
     "main_guild_id": 1246219094521548810,
     "log_channel_id": 1377015313631019130,
     "_audit_channel_comment": "Who-did-what record: rank/branch/grant changes, admin commands, events, hand edits on the sheet. null turns it off.",
-    "audit_channel_id": 1403592971198140427,
+    "audit_channel_id": 1577086363428327625,
     "extra_managed_role_ids": [],
     "member_edit_delay": 0.35
   },
@@ -971,6 +971,12 @@
           { "allowed_relations": ["SELF"], "min_rank_order": 7 }
         ],
         "note": "rank order 7 and up may announce events (/aria event create) and cancel them."
+      },
+      "ANGELA_ACTIONS": {
+        "grants": [
+          { "allowed_relations": ["SELF"], "min_rank_order": 14 }
+        ],
+        "note": "who may have Angela carry out personnel actions from chat (checked before each action's own permission). Slash commands are unaffected."
       },
       "GRANT_ROLE": {
         "grants": [

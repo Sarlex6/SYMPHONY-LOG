@@ -14,7 +14,10 @@ Concretely, that is enforced structurally rather than by instruction:
     that decides someone is a high rank has nowhere to put that opinion.
   * Execution calls the same RoleManagerService methods the slash commands call,
     which run the same permissions.check(). An Angela-originated request and a
-    typed slash command are indistinguishable to the authorization layer.
+    typed slash command are judged by the same rules.
+  * On top of that, ANGELA_ACTIONS decides who may have her act at all. It only
+    narrows: passing it never grants an action the member could not run as a
+    slash command.
 
 Angela's remaining job is conversational: work out what the user meant, ask when
 it is unclear, and explain the outcome in her own voice.
@@ -508,6 +511,13 @@ async def execute(proposed, actor_discord_id, guild_id=None, channel_id=None,
     )
 
     try:
+        # Using Angela for management at all is its own permission, checked
+        # before the action's own. It can only take ability away: a member
+        # who passes still needs the action's permission as usual.
+        gate = service.authorize_angela(context)
+        if gate is not None:
+            return gate
+
         if action == "register":
             return await service.register(
                 context, discord_username=actor_username or str(actor_discord_id)

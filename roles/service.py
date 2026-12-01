@@ -436,20 +436,25 @@ class RoleManagerService:
             record=saved,
         )
 
-    async def set_rank(self, context, rank_input, target_discord_id):
-        """Set column F. Moves the user between category sections as needed."""
+    def _check_set_rank(self, context, rank_input, target_discord_id):
+        """Every SET_RANK check, without writing anything.
+
+        Returns (target, rank, denial). `denial` is None when the change may go
+        ahead. Shared by set_rank and preview_set_rank so the confirmation the
+        command shows and the change it then makes are judged identically.
+        """
         cfg = roles_config.current()
 
         allowed, target, denial = self._authorize(
             context, Permission.SET_RANK, target_discord_id
         )
         if not allowed:
-            return denial
+            return target, None, denial
 
         rank = cfg.rank(rank_input) or cfg.rank_by_display(rank_input)
         if rank is None:
             available = ", ".join(sorted(r.display for r in cfg.ranks.values())) or "none configured yet"
-            return ActionResult.invalid(
+            return target, None, ActionResult.invalid(
                 f"`{rank_input}` is not a configured rank. Available: {available}."
             )
 
@@ -464,12 +469,36 @@ class RoleManagerService:
             debug(f"{context.log_prefix()} AUTHZ DENY {Permission.SET_RANK} "
                   f"actor={context.actor_discord_id} rank={rank.key} :: {ceiling.reason}")
             self._audit_denial(context, Permission.SET_RANK, ceiling.reason, target=target)
-            return ActionResult.denied(ceiling.reason, permission=Permission.SET_RANK)
+            return target, rank, ActionResult.denied(ceiling.reason, permission=Permission.SET_RANK)
 
         if target.rank_key == rank.key:
-            return ActionResult.invalid(
+            return target, rank, ActionResult.invalid(
                 f"{target.label()} already holds **{rank.display}**."
             )
+
+        return target, rank, None
+
+    async def preview_set_rank(self, context, rank_input, target_discord_id):
+        """Check a rank change without making it, for the confirmation prompt.
+
+        On success the result carries the target record and `rank_key` /
+        `previous_rank` in its detail. Nothing is written; set_rank re-runs
+        every check when the change is confirmed.
+        """
+        target, rank, denial = self._check_set_rank(context, rank_input, target_discord_id)
+        if denial is not None:
+            return denial
+        return ActionResult.success(
+            "", record=target, rank_key=rank.key, previous_rank=target.rank_key,
+        )
+
+    async def set_rank(self, context, rank_input, target_discord_id):
+        """Set column F. Moves the user between category sections as needed."""
+        cfg = roles_config.current()
+
+        target, rank, denial = self._check_set_rank(context, rank_input, target_discord_id)
+        if denial is not None:
+            return denial
 
         previous_rank = target.rank_key
         updated = target.with_changes(
@@ -1440,6 +1469,26 @@ class RoleManagerService:
             kind="denied", actor=self.actor_record(context),
             actor_id=context.actor_discord_id, target=target, target_id=target_id,
             lines=[reason], origin=context.origin,
+        )
+
+    def authorize_angela(self, context):
+        """ANGELA_ACTIONS for the actor themselves: may they have Angela carry
+        out management actions at all? Returns a denial ActionResult, or None.
+
+        Checked before any action Angela proposes, on top of that action's own
+        permission — it narrows who may use her, never widens what they may do.
+        """
+        actor = self.actor_record(context)
+        decision = permissions.check(
+            Permission.ANGELA_ACTIONS, actor, actor,
+            actor_discord_id=context.actor_discord_id, origin=context.origin,
+        )
+        debug(permissions.audit_line(context, Permission.ANGELA_ACTIONS, decision, actor))
+        if decision.allowed:
+            return None
+        return ActionResult.denied(
+            decision.reason, permission=Permission.ANGELA_ACTIONS,
+            unconfigured=decision.unconfigured,
         )
 
     def _authorize(self, context, permission, target_discord_id):

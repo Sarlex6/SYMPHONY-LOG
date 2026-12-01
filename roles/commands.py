@@ -18,7 +18,9 @@ from roles import config as roles_config
 from roles import events as roles_events
 from roles import state as roles_state
 from roles import timezones
-from roles.models import ActionContext, ActionOrigin, ActionResult, ActionStatus
+from roles.models import (
+    ActionContext, ActionOrigin, ActionResult, ActionStatus, split_identification,
+)
 from roles.service import service
 
 # ── Presentation ─────────────────────────────────────────────────────────────
@@ -73,6 +75,152 @@ async def _respond(interaction, result, ephemeral=True):
         await interaction.followup.send(embed=embed, ephemeral=ephemeral)
     else:
         await interaction.response.send_message(embed=embed, ephemeral=ephemeral)
+
+
+# ── Rank change confirmation ─────────────────────────────────────────────────
+
+#: How long the Confirm button stays usable.
+RANK_CONFIRM_TIMEOUT = 60
+
+#: Posted when a rank change is cancelled. Sent as a plain link so Discord
+#: unfurls it into the GIF itself. None turns it off.
+RANK_CANCEL_GIF_URL = "https://klipy.com/gifs/looks-at-larp-3"
+
+
+def rank_confirmation_embed(member, record, previous_rank_key, new_rank_key):
+    """Who is about to be re-ranked, by both their Discord and Roblox identity,
+    so a mis-picked member is caught before anything changes."""
+    cfg = roles_config.current()
+
+    def rank_name(key):
+        rank = cfg.rank(key) if key else None
+        return rank.display if rank else (key or "no rank")
+
+    discord_line = f"{member.mention} — `@{member.name}`"
+    if member.display_name and member.display_name != member.name:
+        discord_line += f" (shown as *{member.display_name}*)"
+
+    roblox_name, _ = split_identification(record.username)
+    if record.roblox_id:
+        roblox_line = (
+            f"[{roblox_name or 'unknown name'}]"
+            f"(https://www.roblox.com/users/{record.roblox_id}/profile) "
+            f"— ID `{record.roblox_id}`"
+        )
+    else:
+        roblox_line = roblox_name or "*no Roblox account linked*"
+
+    embed = discord.Embed(
+        title="🎖️ Confirm rank change",
+        description="Check that this is the right person before confirming.",
+        color=discord.Color.gold(),
+    )
+    embed.add_field(name="Discord", value=discord_line, inline=False)
+    embed.add_field(name="Roblox", value=roblox_line, inline=False)
+    embed.add_field(
+        name="Rank",
+        value=f"{rank_name(previous_rank_key)} → **{rank_name(new_rank_key)}**",
+        inline=False,
+    )
+    embed.set_footer(text=f"Expires in {RANK_CONFIRM_TIMEOUT} seconds. Nothing changes until you confirm.")
+    return embed
+
+
+class ConfirmRankView(discord.ui.View):
+    """Confirm / Cancel for /aria set rank.
+
+    Confirming runs service.set_rank, which repeats every check, so a record
+    or permission that changed while the prompt was open is judged as it is
+    now rather than as it was when the prompt was shown.
+    """
+
+    def __init__(self, origin_interaction, rank_key, target_id):
+        super().__init__(timeout=RANK_CONFIRM_TIMEOUT)
+        self.origin_interaction = origin_interaction
+        self.rank_key = rank_key
+        self.target_id = target_id
+        self.finished = False
+        #: The prompt itself, set once it is sent. Edited when it expires.
+        self.message = None
+
+    async def interaction_check(self, interaction):
+        if interaction.user.id != self.origin_interaction.user.id:
+            await interaction.response.send_message(
+                "Only the person who ran this command can confirm it.", ephemeral=True,
+            )
+            return False
+        return True
+
+    def _finish(self):
+        """Claim the prompt. False if it was already answered (double click)."""
+        if self.finished:
+            return False
+        self.finished = True
+        self.stop()
+        return True
+
+    @discord.ui.button(label="Confirm", style=discord.ButtonStyle.success, emoji="✅")
+    async def confirm(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not self._finish():
+            await interaction.response.defer()
+            return
+        # Buttons off first, so the change cannot be submitted twice.
+        await interaction.response.edit_message(
+            embed=discord.Embed(title="⏳ Applying rank change…", color=discord.Color.blurple()),
+            view=None,
+        )
+        try:
+            result = await service.set_rank(
+                context_from(interaction), rank_input=self.rank_key,
+                target_discord_id=self.target_id,
+            )
+        except Exception as exc:
+            # The command tree's error handler does not cover button callbacks.
+            print(f"[Roles] set rank confirm failed: {type(exc).__name__}: {exc}")
+            result = ActionResult.error(
+                f"The operation failed: {type(exc).__name__}: {exc}. "
+                f"Check the record with /aria whois before trying again."
+            )
+        await interaction.edit_original_response(embed=result_embed(result), view=None)
+
+    @discord.ui.button(label="Cancel", style=discord.ButtonStyle.secondary, emoji="✖️")
+    async def cancel(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not self._finish():
+            await interaction.response.defer()
+            return
+        if RANK_CANCEL_GIF_URL:
+            # No embed of our own: with one present Discord may not unfurl the
+            # link, and the GIF is the point.
+            await interaction.response.edit_message(
+                content=f"Cancelled. No rank was changed.\n{RANK_CANCEL_GIF_URL}",
+                embed=None, view=None,
+            )
+            return
+        await interaction.response.edit_message(
+            embed=discord.Embed(
+                title="Cancelled", description="No rank was changed.",
+                color=discord.Color.light_grey(),
+            ),
+            view=None,
+        )
+
+    async def on_timeout(self):
+        if self.finished:
+            return
+        self.finished = True
+        if self.message is None:
+            return
+        try:
+            await self.message.edit(
+                embed=discord.Embed(
+                    title="Expired",
+                    description="Not confirmed in time. No rank was changed.",
+                    color=discord.Color.light_grey(),
+                ),
+                view=None,
+            )
+        except discord.HTTPException:
+            pass
 
 
 # ── Autocomplete ─────────────────────────────────────────────────────────────
@@ -288,10 +436,25 @@ def register_commands(tree):
         rank: str,
     ):
         await interaction.response.defer(ephemeral=True)
-        result = await service.set_rank(
+        # Every check runs now, so a refusal comes back straight away rather
+        # than after the member has confirmed. Nothing is written until Confirm.
+        preview = await service.preview_set_rank(
             context_from(interaction), rank_input=rank, target_discord_id=user.id,
         )
-        await _respond(interaction, result)
+        if not preview.ok:
+            await _respond(interaction, preview)
+            return
+
+        view = ConfirmRankView(interaction, preview.detail["rank_key"], user.id)
+        view.message = await interaction.followup.send(
+            embed=rank_confirmation_embed(
+                user, preview.record,
+                preview.detail.get("previous_rank"), preview.detail["rank_key"],
+            ),
+            view=view,
+            ephemeral=True,
+            wait=True,
+        )
 
     # ── /aria set branch ──
 

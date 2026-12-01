@@ -424,6 +424,9 @@ class Permission(str):
     GRANT_ROLE = "GRANT_ROLE"
     #: Announce an event, and cancel one.
     CREATE_EVENT = "CREATE_EVENT"
+    #: Have Angela carry out management actions from chat. Checked on top of
+    #: each action's own permission.
+    ANGELA_ACTIONS = "ANGELA_ACTIONS"
     FORCE_SYNC = "FORCE_SYNC"
     RESTRUCTURE_SHEET = "RESTRUCTURE_SHEET"
     ADMIN_INSPECT = "ADMIN_INSPECT"
@@ -431,7 +434,8 @@ class Permission(str):
     ALL = (
         REGISTER_SELF, VIEW_RECORD, SET_TIMEZONE, SET_RANK, SET_BRANCH,
         SET_STATUS, SET_LOA, SET_PRIMARY_ROLE, TOGGLE_BRANCH_ROLES,
-        GRANT_ROLE, CREATE_EVENT, FORCE_SYNC, RESTRUCTURE_SHEET, ADMIN_INSPECT,
+        GRANT_ROLE, CREATE_EVENT, ANGELA_ACTIONS, FORCE_SYNC, RESTRUCTURE_SHEET,
+        ADMIN_INSPECT,
     )
 
     #: What each permission lets someone do, for messages. "You are not
@@ -448,6 +452,7 @@ class Permission(str):
         TOGGLE_BRANCH_ROLES: "switch branch-line Roblox roles on or off",
         GRANT_ROLE: "give or revoke grantable roles",
         CREATE_EVENT: "create or cancel events",
+        ANGELA_ACTIONS: "have Angela carry out personnel actions",
         FORCE_SYNC: "force a re-synchronization",
         RESTRUCTURE_SHEET: "restructure the PERSONNEL sheet",
         ADMIN_INSPECT: "use the administrative reports",
