@@ -331,7 +331,7 @@ class RoleManagerService:
 
         job = self.sync_queue.enqueue(saved, reason="registration")
         self.audit.post(
-            "📝 New registration", kind="add", target=saved,
+            "New registration", kind="add", target=saved,
             fields=[("Rank", self._rank_label(cfg, saved.rank_key)),
                     ("Roblox", f"{roblox_username or '?'} ({roblox_id})"),
                     ("In Roblox group", {True: "yes", False: "no", None: "unknown"}[in_group])],
@@ -400,7 +400,7 @@ class RoleManagerService:
             debug(f"[Roles] {saved.username or saved.discord_id} joined the Roblox "
                   f"group: {applicant.key} -> {joined.key} (rev {saved.revision}).")
             self.audit.post(
-                "⬆️ Promoted on joining the Roblox group", kind="system", target=saved,
+                "Promoted on joining the Roblox group", kind="system", target=saved,
                 fields=[("Rank", f"{applicant.display} → {joined.display}")],
                 origin=ActionOrigin.SYSTEM,
             )
@@ -427,7 +427,7 @@ class RoleManagerService:
         updated = target.with_changes(timezone=result.canonical)
         saved = await self._commit(updated, "set timezone")
         if saved.discord_id != context.actor_discord_id:
-            self._audit_change(context, "🕒 Timezone changed", saved,
+            self._audit_change(context, "Timezone changed", saved,
                                "Timezone", previous_tz, result.canonical)
 
         # Timezone does not affect Discord or Roblox roles, so no sync job.
@@ -509,7 +509,7 @@ class RoleManagerService:
 
         job = self.sync_queue.enqueue(saved, reason="rank change")
         placement = layout.describe_placement(saved, self.repository.live_records(), cfg)
-        self._audit_change(context, "🎖️ Rank changed", saved, "Rank",
+        self._audit_change(context, "Rank changed", saved, "Rank",
                            self._rank_label(cfg, previous_rank), rank.display)
 
         return ActionResult.success(
@@ -598,7 +598,7 @@ class RoleManagerService:
         )
 
         job = self.sync_queue.enqueue(saved, reason="branch change")
-        self._audit_change(context, "🏷️ Branches changed", saved, "Branches",
+        self._audit_change(context, "Branches changed", saved, "Branches",
                            cfg.branches_display(previous) or "N/A", new_display)
         replaced = (
             f" (replacing {cfg.branches_display(previous)})" if previous else ""
@@ -687,7 +687,7 @@ class RoleManagerService:
             f"set primary line {target.primary_line or 'N/A'} -> {line or 'N/A'}",
         )
         job = self.sync_queue.enqueue(saved, reason="primary role change", targets=["ROBLOX"])
-        self._audit_change(context, "🔀 Roblox primary role changed", saved, "Primary role",
+        self._audit_change(context, "Roblox primary role changed", saved, "Primary role",
                            self._line_label(cfg, target.primary_line), self._line_label(cfg, line))
 
         return ActionResult.success(
@@ -728,7 +728,7 @@ class RoleManagerService:
         debug(f"{context.log_prefix()} Branch-line Roblox roles "
               f"{'ENABLED' if enabled else 'DISABLED'} by {context.actor_discord_id}.")
         self.audit.post(
-            f"⚙️ Branch-line Roblox roles {'enabled' if enabled else 'disabled'}",
+            f"Branch-line Roblox roles {'enabled' if enabled else 'disabled'}",
             kind="admin", actor=actor, actor_id=context.actor_discord_id,
             origin=context.origin,
         )
@@ -862,7 +862,7 @@ class RoleManagerService:
 
         job = self.sync_queue.enqueue(saved, reason=f"{verb} {key}")
         self.audit.post(
-            f"{'➕ Grantable role given' if give else '➖ Grantable role revoked'}: {display}",
+            f"{'Grantable role given' if give else 'Grantable role revoked'}: {display}",
             kind="add" if give else "remove",
             actor=self.actor_record(context), actor_id=context.actor_discord_id,
             target=saved, origin=context.origin,
@@ -919,7 +919,7 @@ class RoleManagerService:
         previous_status = target.status.value if target.status else "unset"
         updated = target.with_changes(status=status)
         saved = await self._commit(updated, f"set status {status.value}")
-        self._audit_change(context, "📶 Status changed", saved, "Status",
+        self._audit_change(context, "Status changed", saved, "Status",
                            previous_status, status.value)
 
         return ActionResult.success(
@@ -949,7 +949,7 @@ class RoleManagerService:
             updated = updated.with_changes(status=implied)
 
         saved = await self._commit(updated, "set LOA")
-        self._audit_change(context, "🌴 LOA recorded" if parsed.value.raw else "🌴 LOA cleared",
+        self._audit_change(context, "LOA recorded" if parsed.value.raw else "LOA cleared",
                            saved, "LOA",
                            loa.describe(loa.LOAValue.from_storage(target.loa_raw)) if target.loa_raw else "none",
                            loa.describe(parsed.value) if parsed.value.raw else "none")
@@ -1003,12 +1003,12 @@ class RoleManagerService:
                     f"No PERSONNEL record for <@{target_discord_id}>."
                 )
             if clean:
-                self.audit.post("🔄 Clean re-sync", kind="admin", actor=actor,
+                self.audit.post("Clean re-sync", kind="admin", actor=actor,
                                 actor_id=context.actor_discord_id, target=target,
                                 origin=context.origin)
                 return await self._clean_sync(context, target)
             self.sync_queue.enqueue(target, reason="forced")
-            self.audit.post("🔄 Re-sync", kind="admin", actor=actor,
+            self.audit.post("Re-sync", kind="admin", actor=actor,
                             actor_id=context.actor_discord_id, target=target,
                             origin=context.origin)
             return ActionResult.success(
@@ -1017,7 +1017,7 @@ class RoleManagerService:
 
         records = self.repository.live_records()
         jobs = self.sync_queue.enqueue_many(records, reason="forced (all)")
-        self.audit.post("🔄 Re-sync of everyone", kind="admin", actor=actor,
+        self.audit.post("Re-sync of everyone", kind="admin", actor=actor,
                         actor_id=context.actor_discord_id,
                         lines=[f"{len(jobs)} record(s) queued."], origin=context.origin)
         return ActionResult.success(
@@ -1045,8 +1045,7 @@ class RoleManagerService:
         lines = [f"**Clean sync for {target.username or target.discord_id}**"
                  + (" (dry run — sync is disabled, nothing was changed)" if dry_run else "")]
         for outcome in outcomes:
-            mark = "✅" if outcome.ok else "⚠️"
-            lines.append(f"{mark} {outcome.message}")
+            lines.append(outcome.message if outcome.ok else f"⚠️ {outcome.message}")
         lines.append("Roblox roles and anything that failed above are handled by the "
                      "normal sync queued after this.")
 
@@ -1105,7 +1104,7 @@ class RoleManagerService:
             return ActionResult.error(f"Restructure failed: {exc}")
 
         self.audit.post(
-            "🧹 Sheet restructured" + (f" — {len(purged)} incomplete row(s) purged" if purged else ""),
+            "Sheet restructured" + (f" — {len(purged)} incomplete row(s) purged" if purged else ""),
             kind="admin", actor=actor, actor_id=context.actor_discord_id,
             lines=[plan.summary()] + (
                 ["Purged: " + ", ".join((r.username or f"row {r.row}") for r in purged[:25])]
@@ -1198,7 +1197,7 @@ class RoleManagerService:
         if missing:
             summary += "\n\n**Still missing:**\n" + "\n".join(f"• {m}" for m in missing)
 
-        self.audit.post("⚙️ Configuration reloaded", kind="admin",
+        self.audit.post("Configuration reloaded", kind="admin",
                         actor=self.actor_record(context),
                         actor_id=context.actor_discord_id, origin=context.origin)
         return ActionResult.success(summary)
@@ -1327,7 +1326,7 @@ class RoleManagerService:
         self.events.store.add(event)
 
         self.audit.post(
-            f"📅 Event created: {event['name']}", kind="event", actor=actor,
+            f"Event created: {event['name']}", kind="event", actor=actor,
             actor_id=context.actor_discord_id,
             fields=[("When", f"<t:{start_ts}:F>"), ("Pings", roles_events.mentions(role_ids) or "none"),
                     ("Reminder", f"{reminder_minutes} min before" if reminder else "off"),
@@ -1384,7 +1383,7 @@ class RoleManagerService:
         problem = await self.events.mark_cancelled(event)
 
         self.audit.post(
-            f"❌ Event cancelled: {event['name']}", kind="event", actor=actor,
+            f"Event cancelled: {event['name']}", kind="event", actor=actor,
             actor_id=context.actor_discord_id,
             fields=[("Was scheduled", f"<t:{event['start']}:F>"), ("Created by", f"<@{event['creator_id']}>"),
                     ("ID", event["id"])],
@@ -1403,7 +1402,7 @@ class RoleManagerService:
         """
         upcoming = self.events.store.upcoming()
         if not upcoming:
-            return ActionResult.success("No upcoming events.", title="📅 Upcoming events")
+            return ActionResult.success("No upcoming events.", title="Upcoming events")
 
         shown = upcoming[:15]
         lines = roles_events.schedule_lines(
@@ -1412,10 +1411,10 @@ class RoleManagerService:
         if len(upcoming) > len(shown):
             lines.append(f"…and {len(upcoming) - len(shown)} more.")
         if any(set(e.get("roles") or ()) & set(member_role_ids or ()) for e in shown):
-            lines.append("\n⭐ = pings a role you have. Open an event to mark yourself as attending.")
+            lines.append("\nEvents in bold ping a role you have. Open an event to mark yourself as attending.")
         else:
             lines.append("\nOpen an event to mark yourself as attending.")
-        return ActionResult.success("\n".join(lines), title="📅 Upcoming events")
+        return ActionResult.success("\n".join(lines), title="Upcoming events")
 
     async def list_events(self, context):
         actor, denial = self._authorize_events(context)
@@ -1431,7 +1430,7 @@ class RoleManagerService:
                 else "no reminder"
             lines.append(f"`{event['id']}` **{event['name']}** — <t:{event['start']}:F> "
                          f"(<t:{event['start']}:R>) · by <@{event['creator_id']}> · "
-                         f"👥 {roles_events.attendee_count(event)} · {reminder}")
+                         f"{roles_events.attendee_count(event)} attending · {reminder}")
         if len(upcoming) > 20:
             lines.append(f"…and {len(upcoming) - 20} more.")
         return ActionResult.success("\n".join(lines))

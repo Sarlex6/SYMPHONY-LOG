@@ -49,12 +49,12 @@ async def refresh_command(interaction: discord.Interaction):
         await refresh_cache_async()
         total = sum(len(v) for v in item_cache.values())
         await interaction.followup.send(
-            f"✅ Cache refreshed! Loaded **{total}** items across **{len(SHEET_NAMES)}** sheets.",
+            f"Cache refreshed! Loaded **{total}** items across **{len(SHEET_NAMES)}** sheets.",
             ephemeral=True
         )
     except Exception as e:
         await interaction.followup.send(
-            f"⚠️ Error refreshing cache: {str(e)}", ephemeral=True
+            f"Error refreshing cache: {str(e)}", ephemeral=True
         )
 
 
@@ -114,7 +114,7 @@ async def on_command_error(interaction: discord.Interaction, error):
     """Answer instead of leaving the member on "The application did not respond"."""
     original = getattr(error, "original", error)
     print(f"[Inventory] Command failed: {type(original).__name__}: {original}")
-    message = f"⚠️ Something went wrong: {type(original).__name__}. Please try again."
+    message = f"Something went wrong: {type(original).__name__}. Please try again."
     try:
         if interaction.response.is_done():
             await interaction.followup.send(message, ephemeral=True)
@@ -141,7 +141,7 @@ async def on_interaction(interaction: discord.Interaction):
         if custom_id.startswith(prefix) and custom_id[len(prefix):] not in pending_requests:
             try:
                 await interaction.response.send_message(
-                    "⚠️ This request is no longer on record (it predates saved "
+                    "This request is no longer on record (it predates saved "
                     "requests, or its record was lost), so it can no longer be "
                     "approved or rejected here. Ask the requester to submit it "
                     "again with `/log`.",

@@ -202,7 +202,7 @@ def allowed_mentions(role_ids):
 def announcement_embed(event):
     start = event["start"]
     embed = discord.Embed(
-        title=f"📅 {event['name']}"[:256],
+        title=f"{event['name']}"[:256],
         description=(event.get("description") or None),
         color=discord.Color.teal(),
     )
@@ -268,7 +268,7 @@ def attend_view(event, disabled=False):
 
 def cancelled_embed(event):
     embed = announcement_embed(event)
-    embed.title = f"❌ CANCELLED — {event['name']}"[:256]
+    embed.title = f"CANCELLED — {event['name']}"[:256]
     embed.color = discord.Color.dark_grey()
     embed.set_field_at(2, name="Reminder", value="Cancelled", inline=True)
     return embed
@@ -277,7 +277,7 @@ def cancelled_embed(event):
 def schedule_lines(events, member_role_ids=(), member_id=None, now=None):
     """One line per upcoming event for /aria schedule.
 
-    Events that ping one of the member's roles are starred and bolded, so what
+    Events that ping one of the member's roles are bolded, so what
     concerns them stands out from what merely exists.
     """
     member_role_ids = set(member_role_ids or ())
@@ -296,8 +296,8 @@ def schedule_lines(events, member_role_ids=(), member_id=None, now=None):
         if attending:
             marks.append("you're attending")
         lines.append(
-            f"{'⭐' if for_you else '▫️'} {title} — <t:{start}:F> (<t:{start}:R>) · "
-            f"👥 {count} attending" + (f" · *{', '.join(marks)}*" if marks else "")
+            f"- {title} — <t:{start}:F> (<t:{start}:R>) · "
+            f"{count} attending" + (f" · *{', '.join(marks)}*" if marks else "")
         )
     return lines
 
@@ -416,7 +416,7 @@ class EventManager:
             return None, [], error
         try:
             message = await channel.send(
-                content=f"📅 **New event** — {mentions(event['roles'])}",
+                content=f"**New event** — {mentions(event['roles'])}",
                 embed=announcement_embed(event),
                 view=attend_view(event),
                 allowed_mentions=allowed_mentions(event["roles"]),
@@ -437,7 +437,7 @@ class EventManager:
         try:
             message = await channel.fetch_message(event["message_id"])
             await message.edit(embed=cancelled_embed(event), view=attend_view(event, disabled=True))
-            await message.reply("❌ This event has been cancelled.",
+            await message.reply("This event has been cancelled.",
                                 mention_author=False,
                                 allowed_mentions=discord.AllowedMentions.none())
         except discord.HTTPException as exc:
@@ -516,7 +516,7 @@ class EventManager:
         ) if event.get("message_id") else None
         try:
             await channel.send(
-                content=(f"⏰ **{event['name']}** starts <t:{start}:R> (<t:{start}:t>). "
+                content=(f"**{event['name']}** starts <t:{start}:R> (<t:{start}:t>). "
                          f"{mentions(event['roles'])}"),
                 reference=reference,
                 allowed_mentions=allowed_mentions(event["roles"]),

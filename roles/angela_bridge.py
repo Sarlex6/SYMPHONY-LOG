@@ -723,7 +723,7 @@ async def _dm_auth_url(user, auth_url):
     """Send a verification link privately. Returns False if DMs are closed."""
     try:
         await user.send(
-            "🔗 **Link your Roblox account**\n"
+            "**Link your Roblox account**\n"
             f"{auth_url}\n\n"
             "This link is yours alone and expires shortly. Do not share it — "
             "whoever opens it links *their* Roblox account to *your* Discord account."

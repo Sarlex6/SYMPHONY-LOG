@@ -138,7 +138,7 @@ class SheetPoller:
                     change.record, reason="row removed from PERSONNEL"
                 )
                 self.service.audit.post(
-                    "🗑️ Removed from the sheet — access revoked", kind="remove",
+                    "Removed from the sheet — access revoked", kind="remove",
                     target=change.record,
                     fields=[("Rank", self._describe_field("rank_key", change.record.rank_key, cfg))],
                     lines=["The row was deleted from PERSONNEL. Their managed roles are "
@@ -163,7 +163,7 @@ class SheetPoller:
                 self._audit_manual_edit(change, cfg)
             elif change.kind is RecordChange.ADDED:
                 self.service.audit.post(
-                    "✏️ Row added on the sheet by hand", kind="system", target=record,
+                    "Row added on the sheet by hand", kind="system", target=record,
                     fields=[("Rank", self._describe_field("rank_key", record.rank_key, cfg))],
                     origin=ActionOrigin.SYSTEM,
                 )
@@ -489,7 +489,7 @@ class SheetPoller:
         if not fields:
             return
         self.service.audit.post(
-            "✏️ Edited on the sheet by hand", kind="system", target=change.record,
+            "Edited on the sheet by hand", kind="system", target=change.record,
             fields=fields, origin=ActionOrigin.SYSTEM,
         )
 

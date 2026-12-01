@@ -218,8 +218,8 @@ def build_approval_embeds(cart, requester_name, requester_avatar_url, note=""):
 
         entry_lines.append((
             f"**{i}.** {entry['name']}\n"
-            f"   📁 {entry['sheet']} > {entry['category']}\n"
-            f"   📊 {current_qty} → **{new_qty}** ({op_symbol}{entry['amount']}){points_str}"
+            f"   {entry['sheet']} > {entry['category']}\n"
+            f"   {current_qty} → **{new_qty}** ({op_symbol}{entry['amount']}){points_str}"
         ))
 
     # Chunk lines into pages staying under 3800 chars (safe margin under 4096)
@@ -255,7 +255,7 @@ def build_approval_embeds(cart, requester_name, requester_avatar_url, note=""):
         # Only add note + footer to last page so they don't repeat
         if page_idx == total_pages - 1:
             if note:
-                embed.add_field(name="📝 Note", value=note, inline=False)
+                embed.add_field(name="Note", value=note, inline=False)
             embed.set_footer(
                 text=f"Requested by {requester_name} • {len(cart)} item(s) • {total_points:.1f} points"
             )

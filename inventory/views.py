@@ -60,7 +60,7 @@ class PageSelectView(View):
         if cart:
             points = calculate_cart_points(cart)
             cart_btn = Button(
-                label=f"📋 View Log ({len(cart)} entries • {points:.1f} pts)",
+                label=f"View Log ({len(cart)} entries • {points:.1f} pts)",
                 style=discord.ButtonStyle.secondary,
                 custom_id="view_cart_from_page"
             )
@@ -68,7 +68,7 @@ class PageSelectView(View):
             self.add_item(cart_btn)
 
         import_btn = Button(
-            label="📝 Import Text Log (beta)",
+            label="Import Text Log (beta)",
             style=discord.ButtonStyle.secondary,
             custom_id="import_text_log"
         )
@@ -84,7 +84,7 @@ class PageSelectView(View):
 
         if not categories:
             await interaction.response.edit_message(
-                content=f"⚠️ No categories found in **{selected_page}**.",
+                content=f"No categories found in **{selected_page}**.",
                 view=None
             )
             return
@@ -127,7 +127,7 @@ class CategorySelectView(View):
         select.callback = self.category_selected
         self.add_item(select)
 
-        back_btn = Button(label="⬅ Back", style=discord.ButtonStyle.secondary, custom_id="back_to_page")
+        back_btn = Button(label="Back", style=discord.ButtonStyle.secondary, custom_id="back_to_page")
         back_btn.callback = self.go_back
         self.add_item(back_btn)
 
@@ -137,7 +137,7 @@ class CategorySelectView(View):
 
         if not items:
             await interaction.response.edit_message(
-                content=f"⚠️ No items found in **{selected_category}**.",
+                content=f"No items found in **{selected_category}**.",
                 view=None
             )
             return
@@ -196,16 +196,16 @@ class ItemSelectView(View):
 
         # Prev / Next buttons (only shown when needed)
         if page > 0:
-            prev_btn = Button(label="⬅ Prev", style=discord.ButtonStyle.secondary, custom_id="prev_page")
+            prev_btn = Button(label="Prev", style=discord.ButtonStyle.secondary, custom_id="prev_page")
             prev_btn.callback = self.prev_page
             self.add_item(prev_btn)
 
         if end < len(items):
-            next_btn = Button(label="Next ➡", style=discord.ButtonStyle.secondary, custom_id="next_page")
+            next_btn = Button(label="Next", style=discord.ButtonStyle.secondary, custom_id="next_page")
             next_btn.callback = self.next_page
             self.add_item(next_btn)
 
-        back_btn = Button(label="⬅ Back to Categories", style=discord.ButtonStyle.secondary, custom_id="back_to_category")
+        back_btn = Button(label="Back to Categories", style=discord.ButtonStyle.secondary, custom_id="back_to_category")
         back_btn.callback = self.go_back
         self.add_item(back_btn)
 
@@ -270,15 +270,15 @@ class OperationSelectView(View):
         self.category = category
         self.item = item
 
-        add_btn = Button(label="➕ Add", style=discord.ButtonStyle.success, custom_id="op_add")
+        add_btn = Button(label="Add", style=discord.ButtonStyle.success, custom_id="op_add")
         add_btn.callback = self.add_clicked
         self.add_item(add_btn)
 
-        sub_btn = Button(label="➖ Subtract", style=discord.ButtonStyle.danger, custom_id="op_subtract")
+        sub_btn = Button(label="Subtract", style=discord.ButtonStyle.danger, custom_id="op_subtract")
         sub_btn.callback = self.subtract_clicked
         self.add_item(sub_btn)
 
-        back_btn = Button(label="⬅ Back", style=discord.ButtonStyle.secondary, custom_id="back_to_items")
+        back_btn = Button(label="Back", style=discord.ButtonStyle.secondary, custom_id="back_to_items")
         back_btn.callback = self.go_back
         self.add_item(back_btn)
 
@@ -325,18 +325,18 @@ class AmountModal(Modal):
             amount = int(self.amount_input.value)
             if amount <= 0:
                 await interaction.response.send_message(
-                    "⚠️ Please enter a positive number.", ephemeral=True
+                    "Please enter a positive number.", ephemeral=True
                 )
                 return
         except ValueError:
             await interaction.response.send_message(
-                "⚠️ Please enter a valid number.", ephemeral=True
+                "Please enter a valid number.", ephemeral=True
             )
             return
 
         if self.operation == "subtract" and amount > self.item["quantity"]:
             await interaction.response.send_message(
-                f"⚠️ Cannot subtract **{amount}** from **{self.item['name']}** "
+                f"Cannot subtract **{amount}** from **{self.item['name']}** "
                 f"(current quantity: **{self.item['quantity']}**).",
                 ephemeral=True
             )
@@ -382,7 +382,7 @@ class CartView(View):
         self.page = page
 
         add_more_btn = Button(
-            label="➕ Add Another Entry",
+            label="Add Another Entry",
             style=discord.ButtonStyle.primary,
             custom_id="add_more"
         )
@@ -390,7 +390,7 @@ class CartView(View):
         self.add_item(add_more_btn)
 
         submit_btn = Button(
-            label="✅ Submit for Approval",
+            label="Submit for Approval",
             style=discord.ButtonStyle.success,
             custom_id="submit_cart"
         )
@@ -398,7 +398,7 @@ class CartView(View):
         self.add_item(submit_btn)
 
         clear_btn = Button(
-            label="🗑️ Clear Entry",
+            label="Clear Entry",
             style=discord.ButtonStyle.danger,
             custom_id="clear_cart"
         )
@@ -406,12 +406,12 @@ class CartView(View):
         self.add_item(clear_btn)
 
         if page > 0:
-            prev_btn = Button(label="⬅ Prev", style=discord.ButtonStyle.secondary, custom_id="cart_prev")
+            prev_btn = Button(label="Prev", style=discord.ButtonStyle.secondary, custom_id="cart_prev")
             prev_btn.callback = self.prev_page
             self.add_item(prev_btn)
 
         if (page + 1) * CART_DISPLAY_PAGE_SIZE < len(cart):
-            next_btn = Button(label="Next ➡", style=discord.ButtonStyle.secondary, custom_id="cart_next")
+            next_btn = Button(label="Next", style=discord.ButtonStyle.secondary, custom_id="cart_next")
             next_btn.callback = self.next_page
             self.add_item(next_btn)
 
@@ -428,7 +428,7 @@ class CartView(View):
                     value=str(index),
                 ))
             edit_select = Select(
-                placeholder="✏️ Edit or remove an entry…",
+                placeholder="Edit or remove an entry…",
                 options=options,
                 custom_id="edit_entry"
             )
@@ -491,7 +491,7 @@ class CartView(View):
         cart = get_user_cart(self.user.id)
         if not cart:
             await interaction.response.edit_message(
-                content="⚠️ No pending inventory adjustments!", view=None
+                content="No pending inventory adjustments!", view=None
             )
             return
 
@@ -536,12 +536,12 @@ class EditEntryModal(Modal):
             amount = int(self.amount_input.value.strip())
         except ValueError:
             await interaction.response.send_message(
-                "⚠️ Please enter a whole number (0 removes the entry).", ephemeral=True
+                "Please enter a whole number (0 removes the entry).", ephemeral=True
             )
             return
         if amount < 0:
             await interaction.response.send_message(
-                "⚠️ The amount cannot be negative.", ephemeral=True
+                "The amount cannot be negative.", ephemeral=True
             )
             return
 
@@ -550,7 +550,7 @@ class EditEntryModal(Modal):
         if entry is None or (entry["sheet"], entry["row"], entry["operation"]) != self.identity:
             view = CartView(self.user, self.page)
             await interaction.response.edit_message(
-                content="⚠️ Your log changed while that was open, so nothing was edited.\n\n"
+                content="Your log changed while that was open, so nothing was edited.\n\n"
                         + view.get_cart_display(),
                 view=view
             )
@@ -560,7 +560,7 @@ class EditEntryModal(Modal):
             cart.pop(self.index)
         elif self.operation == "subtract" and amount > self.current_qty:
             await interaction.response.send_message(
-                f"⚠️ Cannot subtract **{amount}** from **{entry['name']}** "
+                f"Cannot subtract **{amount}** from **{entry['name']}** "
                 f"(current quantity: **{self.current_qty}**).",
                 ephemeral=True
             )
@@ -602,7 +602,7 @@ def _quote(text):
 
 def _import_report(result):
     """What happened to each part of the text, for the member to check."""
-    sections = [f"**📝 Text log import** — added **{len(result.matched)}** item(s) to your log."]
+    sections = [f"**Text log import** — added **{len(result.matched)}** item(s) to your log."]
 
     def item_label(item, others):
         # The register only matters when the name alone does not say which.
@@ -611,30 +611,30 @@ def _import_report(result):
 
     guesses = [(item, typed) for item, _qty, typed, score in result.matched if score < 1.0]
     if guesses:
-        sections.append("\n🔍 **Double-check these guesses:**")
+        sections.append("\n**Double-check these guesses:**")
         sections += [f"• `{_quote(typed)}` → **{item['name']}**" for item, typed in guesses]
 
     if result.ambiguous:
-        sections.append("\n❓ **Could be more than one item — not added, add these manually:**")
+        sections.append("\n**Could be more than one item — not added, add these manually:**")
         for typed, qty, options in result.ambiguous:
             names = " / ".join(item_label(item, options) for item in options)
             sections.append(f"• `{_quote(typed)} {qty}` → {names}")
 
     if result.unrecognized:
-        sections.append("\n⚠️ **Not recognised — ignored:**")
+        sections.append("\n**Not recognised — ignored:**")
         sections += [f"• `{_quote(typed)} {qty}`" for typed, qty in result.unrecognized]
 
     if result.problems:
-        sections.append("\n⚠️ **Could not read:**")
+        sections.append("\n**Could not read:**")
         sections += [f"• {problem}" for problem in result.problems]
 
     if result.unprocessed:
         sections.append(
-            f"\n⏱️ **{result.unprocessed}** entr{'y was' if result.unprocessed == 1 else 'ies were'} "
+            f"\n**{result.unprocessed}** entr{'y was' if result.unprocessed == 1 else 'ies were'} "
             f"not processed in time — add them manually or import them separately."
         )
 
-    sections.append("\nReview your log and use **✏️ Edit or remove an entry** to fix anything.")
+    sections.append("\nReview your log and use **Edit or remove an entry** to fix anything.")
 
     text = "\n".join(sections)
     if len(text) > 1900:
@@ -661,7 +661,7 @@ class ImportLogModal(Modal):
         # a small server, far past Discord's 3-second deadline.
         busy = _import_slot.locked()
         await interaction.response.edit_message(
-            content="⏳ " + (
+            content="" + (
                 "Another log is being read right now — yours is next, hang on…"
                 if busy else
                 "Reading your log and matching it against the inventory…"
@@ -682,7 +682,7 @@ class ImportLogModal(Modal):
         except Exception as e:
             print(f"[Inventory] Text log import failed: {type(e).__name__}: {e}")
             await interaction.edit_original_response(
-                content=f"⚠️ Could not read that log ({type(e).__name__}). Nothing was added.",
+                content=f"Could not read that log ({type(e).__name__}). Nothing was added.",
                 view=PageSelectView(self.user)
             )
             return
@@ -746,7 +746,7 @@ class SubmitDetailsModal(Modal):
         approval_channel = bot.get_channel(int(config["APPROVAL_CHANNEL_ID"]))
         if not approval_channel:
             await interaction.response.send_message(
-                "⚠️ Approval channel not found. Contact an admin.",
+                "Approval channel not found. Contact an admin.",
                 ephemeral=True
             )
             return
@@ -777,7 +777,7 @@ class SubmitDetailsModal(Modal):
             # The cart is still intact, so the member can simply submit again.
             print(f"[Inventory] Could not post log request: {type(e).__name__}: {e}")
             await interaction.edit_original_response(
-                content="⚠️ Could not post your request to the approval channel. "
+                content="Could not post your request to the approval channel. "
                         "Your entries are kept — please try submitting again.",
                 view=CartView(self.user),
             )
@@ -801,14 +801,14 @@ class SubmitDetailsModal(Modal):
 
         if video_link:
             await approval_channel.send(
-                f"🎥 **Evidence video for the request above:**\n{video_link}"
+                f"**Evidence video for the request above:**\n{video_link}"
             )
 
         clear_user_cart(self.user.id)
 
         await interaction.edit_original_response(
             content=(
-                "✅ **Request submitted!**\n"
+                "**Request submitted!**\n"
                 "Your log request has been sent to the approval channel.\n"
                 "You'll be notified when it's approved or rejected."
             ),
@@ -839,7 +839,7 @@ class ApprovalView(View):
         self.handled = False
 
         approve_btn = Button(
-            label="✅ Approve",
+            label="Approve",
             style=discord.ButtonStyle.success,
             custom_id=f"approve_{request_id}"
         )
@@ -847,7 +847,7 @@ class ApprovalView(View):
         self.add_item(approve_btn)
 
         reject_btn = Button(
-            label="❌ Reject",
+            label="Reject",
             style=discord.ButtonStyle.danger,
             custom_id=f"reject_{request_id}"
         )
@@ -865,7 +865,7 @@ class ApprovalView(View):
     async def approve(self, interaction: discord.Interaction):
         if self.handled:
             await interaction.response.send_message(
-                "⚠️ This request is already being handled.", ephemeral=True
+                "This request is already being handled.", ephemeral=True
             )
             return
         self.handled = True
@@ -918,7 +918,7 @@ class ApprovalView(View):
             embed = interaction.message.embeds[0]
             embed.color = discord.Color.green()
             embed.add_field(
-                name="✅ Approved",
+                name="Approved",
                 value=f"By {approver.mention} ({highest_role})\n{datetime.utcnow().strftime('%d/%m/%Y %H:%M UTC')}",
                 inline=False
             )
@@ -937,7 +937,7 @@ class ApprovalView(View):
                 requester = await self.get_requester(interaction.client)
                 if requester:
                     await requester.send(
-                        f"✅ Your entry request has been **approved**!"
+                        f"Your entry request has been **approved**!"
                     )
             except discord.HTTPException:
                 pass
@@ -948,7 +948,7 @@ class ApprovalView(View):
                 # Nothing reached the sheet, so it is safe to try again.
                 self.handled = False
             await interaction.followup.send(
-                f"⚠️ Error updating spreadsheet: {type(e).__name__}: {e}"
+                f"Error updating spreadsheet: {type(e).__name__}: {e}"
                 + ("" if written else "\nNothing was written; you can try again."),
                 ephemeral=True
             )
@@ -956,7 +956,7 @@ class ApprovalView(View):
     async def reject(self, interaction: discord.Interaction):
         if self.handled:
             await interaction.response.send_message(
-                "⚠️ This request is already being handled.", ephemeral=True
+                "This request is already being handled.", ephemeral=True
             )
             return
         modal = RejectReasonModal(self, interaction.message, interaction.user)
@@ -984,7 +984,7 @@ class RejectReasonModal(Modal):
         # Approved while this modal was open.
         if self.approval_view.handled:
             await interaction.response.send_message(
-                "⚠️ This request was already handled.", ephemeral=True
+                "This request was already handled.", ephemeral=True
             )
             return
         self.approval_view.handled = True
@@ -995,7 +995,7 @@ class RejectReasonModal(Modal):
         embed = self.original_message.embeds[0]
         embed.color = discord.Color.red()
         embed.add_field(
-            name="❌ Rejected",
+            name="Rejected",
             value=(
                 f"By {self.rejector.mention} ({highest_role})\n"
                 f"**Reason:** {reason}\n"
@@ -1012,7 +1012,7 @@ class RejectReasonModal(Modal):
             requester = await self.approval_view.get_requester(interaction.client)
             if requester:
                 await requester.send(
-                    f"❌ Your log request has been **rejected**.\n"
+                    f"Your log request has been **rejected**.\n"
                     f"**Reason:** {reason}"
                 )
         except discord.HTTPException:

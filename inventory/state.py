@@ -242,7 +242,7 @@ async def cleanup_loop(bot):
                     if embed:
                         embed.color = discord.Color.dark_grey()
                         embed.add_field(
-                            name="⏰ Timed Out",
+                            name="Timed Out",
                             value=f"This request expired after {PENDING_REQUEST_TIMEOUT_DAYS} days without a response.\n{now.strftime('%d/%m/%Y %H:%M UTC')}",
                             inline=False
                         )
@@ -256,7 +256,7 @@ async def cleanup_loop(bot):
                         bot, req_data.get("requester"), req_data.get("requester_id"))
                     if requester:
                         await requester.send(
-                            f"⏰ Your log request has **timed out** after {PENDING_REQUEST_TIMEOUT_DAYS} days without approval or rejection.\n"
+                            f"Your log request has **timed out** after {PENDING_REQUEST_TIMEOUT_DAYS} days without approval or rejection.\n"
                             f"Please submit a new request if still needed."
                         )
                 except (discord.Forbidden, discord.HTTPException):

@@ -34,17 +34,17 @@ _COLORS = {
 }
 
 _TITLES = {
-    ActionStatus.OK: "✅ Done",
-    ActionStatus.DENIED: "⛔ Not authorized",
-    ActionStatus.INVALID: "⚠️ Cannot do that",
-    ActionStatus.NOT_FOUND: "❓ Not found",
-    ActionStatus.ERROR: "🛑 Error",
+    ActionStatus.OK: "Done",
+    ActionStatus.DENIED: "Not authorized",
+    ActionStatus.INVALID: "Cannot do that",
+    ActionStatus.NOT_FOUND: "Not found",
+    ActionStatus.ERROR: "Error",
 }
 
 
 def result_embed(result):
     embed = discord.Embed(
-        # A successful read can name itself ("📅 Upcoming events") instead of "Done".
+        # A successful read can name itself ("Upcoming events") instead of "Done".
         title=(result.detail.get("title") if result.ok else None)
               or _TITLES.get(result.status, "Result"),
         description=result.message[:4000],
@@ -111,7 +111,7 @@ def rank_confirmation_embed(member, record, previous_rank_key, new_rank_key):
         roblox_line = roblox_name or "*no Roblox account linked*"
 
     embed = discord.Embed(
-        title="🎖️ Confirm rank change",
+        title="Confirm rank change",
         description="Check that this is the right person before confirming.",
         color=discord.Color.gold(),
     )
@@ -166,7 +166,7 @@ class ConfirmRankView(discord.ui.View):
             return
         # Buttons off first, so the change cannot be submitted twice.
         await interaction.response.edit_message(
-            embed=discord.Embed(title="⏳ Applying rank change…", color=discord.Color.blurple()),
+            embed=discord.Embed(title="Applying rank change…", color=discord.Color.blurple()),
             view=None,
         )
         try:
@@ -362,7 +362,7 @@ def register_commands(tree):
         auth_url = result.detail.get("auth_url")
         if result.ok and auth_url:
             embed = discord.Embed(
-                title="🔗 Link your Roblox account",
+                title="Link your Roblox account",
                 description=(
                     f"{result.message}\n\n"
                     f"**[Authorize with Roblox]({auth_url})**"

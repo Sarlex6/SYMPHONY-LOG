@@ -132,7 +132,7 @@ async def _notify_discord(record, result):
             return
         user = client.get_user(record.discord_id) or await client.fetch_user(record.discord_id)
         if user:
-            await user.send(f"✅ {result.message}")
+            await user.send(result.message)
     except Exception as exc:
         print(f"[Roles:OAuth] Could not DM registration result: {type(exc).__name__}: {exc}")
 
