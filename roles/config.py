@@ -40,6 +40,26 @@ CONFIG_PATH = (
 PLACEHOLDER = None
 
 
+def compact_name(text):
+    """A name with case, spacing and punctuation removed: "Team-Leader",
+    "teamleader" and "TEAM_LEADER" all become "teamleader"."""
+    return re.sub(r"[^0-9a-z]", "", str(text or "").casefold())
+
+
+def _loose_match(text, items):
+    """The one item whose display or key equals `text` once spacing,
+    punctuation and case are ignored. None when nothing or more than one item
+    matches: an ambiguous name is never guessed at."""
+    needle = compact_name(text)
+    if not needle:
+        return None
+    found = [
+        item for item in items
+        if needle in (compact_name(item.display), compact_name(item.key))
+    ]
+    return found[0] if len(found) == 1 else None
+
+
 # ── Rank configuration ───────────────────────────────────────────────────────
 
 @dataclass
@@ -609,7 +629,7 @@ class RolesConfig:
                 return rank
             if rank.key.casefold() == needle:
                 return rank
-        return None
+        return _loose_match(display, self.ranks.values())
 
     def branch(self, key):
         if not key:
@@ -625,7 +645,7 @@ class RolesConfig:
                 return branch
             if branch.key.casefold() == needle:
                 return branch
-        return None
+        return _loose_match(display, self.branches.values())
 
     # ── Branch membership ──
 
@@ -688,7 +708,7 @@ class RolesConfig:
                 return grantable
             if grantable.key.casefold() == needle:
                 return grantable
-        return None
+        return _loose_match(display, self.grantable_roles.values())
 
     def _scope_guild_id(self, scope):
         if scope == MAIN_GUILD_SCOPE:

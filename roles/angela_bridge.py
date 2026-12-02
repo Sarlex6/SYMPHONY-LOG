@@ -175,7 +175,29 @@ def capability_briefing():
             + ", ".join(grantables)
         )
 
+    parts.append(_CONVERSATION_LIMIT)
     return "\n".join(parts)
+
+
+#: Appended to the briefing, which is only ever used for ordinary conversation.
+#: Actions are run by handle_message() BEFORE the conversational model is
+#: called, and when one runs, its outcome is the reply — the conversational
+#: model is never consulted. So if this text is in her prompt, nothing ran for
+#: the message she is answering. Without saying so outright she filled the gap
+#: with "request submitted, I'll confirm when the backend is done".
+_CONVERSATION_LIMIT = """
+IN THIS CONVERSATION YOU CANNOT EXECUTE ANYTHING:
+Personnel actions are carried out by a separate system that runs before you are
+asked to reply. When it runs, its result is reported directly and you are not
+involved. You are reading this, so NO action was run for the current message and
+none is pending, queued or in progress. Nothing will be confirmed later.
+
+So never say or imply that you have submitted, sent, queued, started, are
+processing or will carry out a change, or that you will report back when the
+system confirms it. If the member appears to want an action, tell them plainly
+that it was not picked up as a command and nothing was changed, and ask them to
+restate it clearly, for example: "@Angela set @user's rank to TEAM LEADER". They
+can also use the /aria slash commands."""
 
 
 # ── Intent detection ─────────────────────────────────────────────────────────
@@ -197,6 +219,7 @@ def capability_briefing():
 _ACTION_WORDS = re.compile(
     r"\b("
     r"set|change|update|make|put|move|transfer|reassign|assign|appoint|"
+    r"re-?rank|derank|unrank|rankup|"
     r"promote|demote|give|grant|revoke|remove|strip|take|add|drop|"
     r"switch|swap|mark|clear|reset|log|"
     r"sync|resync|re-sync|synchroni[sz]e|register|verify|link"
@@ -220,6 +243,9 @@ _TARGET_WORDS = re.compile(
 _STANDALONE_REQUESTS = re.compile(
     r"\b("
     r"whois|who ?is <@|"
+    # "rank @x team leader": "rank" is a verb here only because a mention
+    # follows it. On its own it is a noun ("my rank is low").
+    r"rank\s+<@!?\d+>|"
     r"(what'?s|what is|show|check|look ?up|tell me|see)\b[^.?!\n]{0,40}"
     r"\b(my|his|her|their|<@!?\d+>)\s*'?s?\s+"
     r"(rank|branch|branches|record|status|time ?zone|loa|primary|role)|"
@@ -243,6 +269,13 @@ def _names_configured_item(lowered):
     for name in names:
         name = name.strip().casefold()
         if name and re.search(rf"(?<!\w){re.escape(name)}(?!\w)", lowered):
+            return True
+    # Multi-word names typed without their spacing ("teamleader",
+    # "branch-head"). Only those: a short single word compacted would match
+    # inside unrelated words.
+    words = {roles_config.compact_name(w) for w in re.split(r"\s+", lowered)}
+    for name in names:
+        if re.search(r"[\s_\-]", name.strip()) and roles_config.compact_name(name) in words:
             return True
     return False
 
@@ -293,6 +326,11 @@ def _build_parser_prompt():
         "- 'confidence' is 'high' only when you are sure this is a request for that "
         "  action.\n\n"
         "RULES:\n"
+        "- Members write tersely. \"rank @x team leader\", \"@x teamleader\", "
+        "  \"promote @x to specialist\" are all set_rank requests.\n"
+        "- Names may be written without spaces, in any case, or with dashes "
+        "  (\"teamleader\", \"Team-Leader\"). Treat those as the configured name and "
+        "  pass the configured name in the argument.\n"
         "- A name from CONFIGURED GRANTABLE ROLES means grant_role / revoke_role. "
         "  A name from CONFIGURED RANKS means set_rank. Never use one action for "
         "  the other's names; if a name is in neither list, ask via 'clarification'.\n"
@@ -313,8 +351,9 @@ def _build_parser_prompt():
         "    * Someone else is named but NOT mentioned -> do not guess an ID, and "
         "      do not fall back to \"me\"; ask for a mention via 'clarification'.\n"
         "- If the request is ambiguous, incomplete, or names a rank/branch that is "
-        "  not in the configured lists, set 'clarification' to a short question and "
-        "  leave 'action' empty.\n"
+        "  not in the configured lists, set 'clarification' to a short question, "
+        "  still put the intended action in 'action', and set 'confidence' to "
+        "  'high' if you are sure it is a request.\n"
         "- If the message is not a management request at all, return "
         '{"action": "", "args": {}, "clarification": ""}.\n\n'
         "OUTPUT SHAPE:\n"
