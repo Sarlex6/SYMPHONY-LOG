@@ -275,6 +275,24 @@ async def _try_role_management(message, user_text):
     return True
 
 
+def _guard_reply(user_text, response):
+    """Stop a conversational reply from claiming a management action ran.
+
+    Nothing is executed on the conversational path, but the model will still
+    say "request submitted" when a command slipped past the parser. See
+    roles/angela_bridge.guard_reply.
+    """
+    try:
+        from roles import angela_bridge
+    except ImportError:
+        return response
+    try:
+        return angela_bridge.guard_reply(user_text, response)
+    except Exception as e:
+        print(f"[Assistant] Reply guard error: {type(e).__name__}: {e}")
+        return response
+
+
 async def _handle_direct_response(message):
     """Respond to a message that directly mentioned or replied to Angela."""
     user_text = _clean_mention(message.content)
@@ -305,6 +323,10 @@ async def _handle_direct_response(message):
             replied_message=replied_message,
             channel_context=channel_context,
         )
+
+    # Checked before it is stored, so a fabricated confirmation never enters
+    # her history to be imitated next time.
+    response = _guard_reply(user_text, response)
 
     add_message(user_id, "user", f"{user_name}: {user_text}")
     add_message(user_id, "model", response)
@@ -365,6 +387,11 @@ async def _handle_gc_response(message, force=False):
 
         if not response:
             return
+
+        # Only when the triggering message named her: a passing remark about
+        # ranks in a busy channel is not a request she could have run.
+        if gc_mod.is_activation_trigger(message.content):
+            response = _guard_reply(_clean_mention(message.content), response)
 
         if len(response) <= 2000:
             await message.channel.send(response)

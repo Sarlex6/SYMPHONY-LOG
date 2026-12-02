@@ -246,6 +246,10 @@ _STANDALONE_REQUESTS = re.compile(
     # "rank @x team leader": "rank" is a verb here only because a mention
     # follows it. On its own it is a noun ("my rank is low").
     r"rank\s+<@!?\d+>|"
+    # Command-style words typed as one: "setrank", "derank", "giverole".
+    r"(set|re|de|un)-?rank\b|rank-?up\b|"
+    r"set-?(branch(es)?|status|loa|time-?zone|tz|primary|role)\b|"
+    r"(give|grant|revoke|remove)-?role\b|"
     r"(what'?s|what is|show|check|look ?up|tell me|see)\b[^.?!\n]{0,40}"
     r"\b(my|his|her|their|<@!?\d+>)\s*'?s?\s+"
     r"(rank|branch|branches|record|status|time ?zone|loa|primary|role)|"
@@ -695,6 +699,60 @@ async def narrate(result, user_request="", user_name=""):
         return result.message
 
     return response or result.message
+
+
+# ── Fabrication guard for the conversational path ────────────────────────────
+#
+# The instruction in _CONVERSATION_LIMIT is not enough on its own: the small
+# model ignores it, especially once her history already holds an earlier
+# "request submitted" reply. So conversational replies to anything that looks
+# like a management request are checked in code. A reply that claims an action
+# was run, sent or is under way is replaced with the truth. When it fires on a
+# reply that only mentioned an action, the replacement is still accurate,
+# because a conversational reply never runs anything.
+
+_CLAIMS_ACTION = re.compile(
+    r"\b("
+    r"submit(ted|ting)?|process(ed|ing)|queu(ed|ing)|initiat(ed|ing)|"
+    r"execut(ed|ing)|forward(ed|ing)|routed|relay(ed|ing)|"
+    r"updat(ed|ing)|appl(ied|ying)|promot(ed|ing)|demot(ed|ing)|"
+    r"grant(ed|ing)|revok(ed|ing)|assign(ed|ing)|"
+    r"(has|have) been (set|changed|moved|given|removed)|"
+    r"(should|will) (now )?(reflect|update|be updated|take effect)|"
+    r"consider it (done|handled)|done and done|all set"
+    r")\b",
+    re.IGNORECASE,
+)
+
+#: The verdict she gives instead. Written plainly: this is the one reply that
+#: must not be misread.
+NOT_EXECUTED_REPLY = (
+    "That was not picked up as a command, so nothing was changed. Say it as, "
+    "for example, `@Angela set @user's rank to TEAM LEADER` (the rank must be "
+    "one of the configured ones), or use `/aria set rank`."
+)
+
+
+def might_be_request(text):
+    """Looser than looks_like_management_request(): also counts a message that
+    mentions someone together with a rank, branch or role word. Used only to
+    decide whether a conversational reply needs checking, never to act."""
+    if looks_like_management_request(text):
+        return True
+    if not re.search(r"<@!?\d+>", text or ""):
+        return False
+    return bool(_TARGET_WORDS.search(text)) or _names_configured_item(text.casefold())
+
+
+def guard_reply(user_text, reply):
+    """Replace a conversational reply that claims to have carried out (or
+    started) a management action. Returns the reply to send."""
+    if not reply or not might_be_request(user_text):
+        return reply
+    if not _CLAIMS_ACTION.search(reply):
+        return reply
+    print(f"[Roles:Angela] Replaced a conversational reply claiming an action: {reply[:160]!r}")
+    return NOT_EXECUTED_REPLY
 
 
 # ── Entry point used by assistant/bot.py ─────────────────────────────────────
